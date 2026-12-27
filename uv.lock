@@ -709,7 +709,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/45/ae/98a2acfd06d15869c
 
 [[package]]
 name = "omsync"
-version = "0.2.1"
+version = "0.2.2"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
