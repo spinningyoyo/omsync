@@ -19,7 +19,7 @@ PAGES = [
     ("/receipts", [("searchbox", "Search receipts")]),
     ("/plan/budget", [("button", "Save income"), ("link", name("Next month"))]),
     ("/plan/goals", [("button", "Add goal")]),
-    ("/settings/sync", [("link", "Add bank"), ("button", "Sync all")]),
+    ("/settings/sync", [("link", "Add bank"), ("button", name("Chrome extension"))]),
     ("/settings/sync?tab=receipts", [("link", "Add store")]),
     ("/settings/categories", [("button", "Add category")]),
     ("/settings/tags", [("button", "Add tag")]),
@@ -98,12 +98,12 @@ def test_a_goal_is_added_and_deleted_after_asking(user: Page, live: Live) -> Non
 def test_categories_shortcut_sits_below_recurring_in_sidebar(user: Page, live: Live) -> None:
     user.goto(f"{live.url}/transactions")
     settle(user)
-    nav_links = user.locator("nav[aria-label='Primary'] a[href]")
+    nav_links = user.locator("nav[aria-label='Main'] a[href]")
     hrefs = [nav_links.nth(i).get_attribute("href") for i in range(nav_links.count())]
     assert hrefs.index("/settings/categories") == hrefs.index("/recurring") + 1
-    user.locator("nav[aria-label='Primary'] a[href='/settings/categories']").click()
+    user.locator("nav[aria-label='Main'] a[href='/settings/categories']").click()
     settle(user)
     expect(user).to_have_url(re.compile(r"/settings/categories"))
-    expect(
-        user.locator("nav[aria-label='Primary'] a[href='/settings/categories']")
-    ).to_have_attribute("aria-current", "page")
+    expect(user.locator("nav[aria-label='Main'] a[href='/settings/categories']")).to_have_attribute(
+        "aria-current", "page"
+    )
