@@ -10,6 +10,12 @@ from sqlalchemy.orm import Session
 
 from omsync import __version__
 from omsync.core.extension_auth import mark_token_paired
+from omsync.core.extension_bundle import (
+    EXTENSION_PROTOCOL_VERSION,
+    MIN_EXTENSION_VERSION,
+    ExtensionCompatibility,
+    check_extension_compatibility,
+)
 from omsync.ingest.connectors.base import ConnectorError, DateRange
 from omsync.ingest.runs import SyncBusy
 from omsync.ingest.sync import StatementPayload
@@ -78,9 +84,26 @@ class ExtensionOutcome:
     message: str | None = None
 
 
-def _touch_extension(request: Request) -> None:
+def _touch_extension(request: Request) -> ExtensionCompatibility:
     request.app.state.extension_last_seen = datetime.now(UTC)
     mark_token_paired(request.app.state.settings)
+    ext_version = request.headers.get("x-omsync-extension-version")
+    raw_proto = request.headers.get("x-omsync-protocol", "").strip()
+    ext_proto: int | None = None
+    if raw_proto:
+        try:
+            ext_proto = int(raw_proto)
+        except ValueError:
+            ext_proto = -1
+    compat = check_extension_compatibility(__version__, ext_version, ext_proto)
+    if ext_version or raw_proto:
+        request.app.state.extension_compat = compat
+    return compat
+
+
+def _require_compatible(compat: ExtensionCompatibility) -> None:
+    if compat.status == "incompatible":
+        raise HTTPException(status_code=426, detail=compat.message)
 
 
 def _record_outcome(request: Request, provider_key: str, outcome: ExtensionOutcome) -> None:
@@ -93,9 +116,16 @@ def _record_outcome(request: Request, provider_key: str, outcome: ExtensionOutco
 
 
 @router.get("/health")
-def extension_health(request: Request) -> dict[str, str]:
-    _touch_extension(request)
-    return {"status": "ok", "version": __version__}
+def extension_health(request: Request) -> dict[str, Any]:
+    compat = _touch_extension(request)
+    return {
+        "status": "ok",
+        "version": __version__,
+        "protocol_version": EXTENSION_PROTOCOL_VERSION,
+        "min_extension_version": MIN_EXTENSION_VERSION,
+        "recommended_extension_version": __version__,
+        "compatibility": compat.status,
+    }
 
 
 def _active_handoff(request: Request) -> dict[str, str] | None:
@@ -114,9 +144,13 @@ def _active_handoff(request: Request) -> dict[str, str] | None:
 
 @router.get("/config")
 def extension_config_route(request: Request, db: DbSession) -> dict[str, Any]:
-    _touch_extension(request)
+    compat = _touch_extension(request)
     config = build_extension_config(db, request.app.state.settings)
     config["version"] = __version__
+    config["protocol_version"] = EXTENSION_PROTOCOL_VERSION
+    config["min_extension_version"] = MIN_EXTENSION_VERSION
+    config["recommended_extension_version"] = __version__
+    config["compatibility"] = compat.status
     config["active_handoff"] = _active_handoff(request)
     return config
 
@@ -128,6 +162,8 @@ def extension_ingest_bank_route(
     provider_key: str,
     payload: BankIngestRequest,
 ) -> dict[str, Any]:
+    compat = _touch_extension(request)
+    _require_compatible(compat)
     if payload.period.start > payload.period.end:
         raise HTTPException(status_code=422, detail="period.start must not be after period.end")
     items = [
@@ -200,6 +236,8 @@ def extension_ingest_receipts_route(
     provider_key: str,
     payload: ReceiptIngestRequest,
 ) -> dict[str, Any]:
+    compat = _touch_extension(request)
+    _require_compatible(compat)
     if payload.period.start > payload.period.end:
         raise HTTPException(status_code=422, detail="period.start must not be after period.end")
     items = [

@@ -72,7 +72,9 @@ def _apply_extension_cors(response: Response, origin: str | None) -> Response:
     if origin is not None:
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-        response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+        response.headers["Access-Control-Allow-Headers"] = (
+            "Authorization, Content-Type, X-Omsync-Extension-Version, X-Omsync-Protocol"
+        )
         response.headers["Vary"] = "Origin"
     return response
 

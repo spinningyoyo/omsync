@@ -40,6 +40,11 @@ const EXTERNAL_ICON =
 const els = {
   connPill: document.getElementById("conn-pill"),
   connPillLabel: document.getElementById("conn-pill-label"),
+  offlineStrip: document.getElementById("offline-strip"),
+  offlineStripRetry: document.getElementById("offline-strip-retry"),
+  versionStrip: document.getElementById("version-strip"),
+  versionStripText: document.getElementById("version-strip-text"),
+  versionStripAction: document.getElementById("version-strip-action"),
   recStrip: document.getElementById("rec-strip"),
   recStripText: document.getElementById("rec-strip-text"),
   recStripStop: document.getElementById("rec-strip-stop"),
@@ -257,6 +262,11 @@ function openOmsyncSyncPage() {
   openUrl(`${base}/settings/sync`, true);
 }
 
+function openOmsyncAboutPage() {
+  const base = ui.state?.connection?.omsyncUrl || "http://127.0.0.1:8765";
+  openUrl(`${base}/settings/about`, true);
+}
+
 async function selectProvider(providerKey) {
   if (ui.selectedProviderKey === providerKey) {
     return;
@@ -324,6 +334,25 @@ function renderHeader() {
     els.connPillLabel.textContent = "App closed";
   }
 
+  if (paired && !state.reachable) {
+    els.offlineStrip.classList.remove("hidden");
+    els.offlineStripRetry.textContent = ui.refreshing ? "Checking…" : "Retry";
+    els.offlineStripRetry.disabled = ui.refreshing;
+  } else {
+    els.offlineStrip.classList.add("hidden");
+  }
+
+  const vs = state.versionStatus;
+  if (paired && vs && (vs.status === "stale" || vs.status === "incompatible")) {
+    els.versionStrip.classList.remove("hidden");
+    els.versionStrip.classList.toggle("version-strip--error", vs.status === "incompatible");
+    els.versionStripText.textContent = vs.message;
+    els.versionStripAction.textContent = vs.action === "update_app" ? "Update app" : "Reload";
+    els.versionStripAction.classList.toggle("btn-inline--danger", vs.status === "incompatible");
+  } else {
+    els.versionStrip.classList.add("hidden");
+  }
+
   const pending = state.pendingCount || 0;
   const capture = state.capture;
   if (capture?.recording) {
@@ -344,8 +373,8 @@ function renderHeader() {
       els.queueStripAction.textContent = ui.flushing ? "Importing…" : "Import";
       els.queueStripAction.disabled = ui.flushing;
     } else {
-      els.queueStripAction.textContent = "Open omsync";
-      els.queueStripAction.disabled = false;
+      els.queueStripAction.textContent = "Retry";
+      els.queueStripAction.disabled = ui.refreshing;
     }
   } else {
     els.queueStrip.classList.add("hidden");
@@ -1450,10 +1479,11 @@ function renderSettingsTab() {
     ]),
   );
 
+  const srvVer = state.config?.version ? ` · omsync v${state.config.version}` : "";
   els.viewSettings.appendChild(
     h("div", {
       class: "version-footer",
-      text: `omsync extension · v${state.version || "0.1.0"}`,
+      text: `omsync extension · v${state.version || "0.2.2"}${srvVer}`,
     }),
   );
 }
@@ -1541,8 +1571,33 @@ async function loadState({ refresh = true } = {}) {
   applyState(state);
 }
 
+async function retryConnection() {
+  if (ui.refreshing) {
+    return;
+  }
+  ui.refreshing = true;
+  renderHeader();
+  await loadState({ refresh: true });
+  ui.refreshing = false;
+  renderHeader();
+}
+
 // Event listeners
-els.connPill.addEventListener("click", () => openOmsyncSyncPage());
+els.connPill.addEventListener("click", () => {
+  if (ui.state?.reachable) {
+    openOmsyncSyncPage();
+  } else {
+    retryConnection();
+  }
+});
+els.offlineStripRetry.addEventListener("click", () => retryConnection());
+els.versionStripAction.addEventListener("click", () => {
+  if (ui.state?.versionStatus?.action === "update_app") {
+    openOmsyncAboutPage();
+  } else {
+    chrome.runtime.reload();
+  }
+});
 els.recStripStop.addEventListener("click", () => stopTabCapture());
 els.openSetupBtn.addEventListener("click", () => {
   const base = (els.connectUrl.value || "").trim().replace(/\/+$/, "") || "http://127.0.0.1:8765";
@@ -1553,7 +1608,7 @@ els.queueStripAction.addEventListener("click", () => {
   if (ui.state?.reachable) {
     flushQueue();
   } else {
-    openOmsyncSyncPage();
+    retryConnection();
   }
 });
 

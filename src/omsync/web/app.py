@@ -120,6 +120,7 @@ def create_app(
     app.state.login_limiter = LoginRateLimiter()
     app.state.mapping_tokens = MappingTokens()
     app.state.extension_last_seen = None
+    app.state.extension_compat = None
     app.state.extension_outcomes = {}
 
     templates = Jinja2Blocks(directory=str(TEMPLATES_DIR))

@@ -106,6 +106,12 @@
     <span class="text-sm text-primary">Sign out</span>
   </button>
 </form>
+<form method="post" action="/quit" class="px-1" data-confirm="Quit omsync and stop the local server?">
+  <button type="submit" role="menuitem" tabindex="-1" class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-container-hover focus-ring">
+    {{ icon("power", 20) }}
+    <span class="text-sm text-primary">Quit omsync</span>
+  </button>
+</form>
 {% endcall %}
 {%- endmacro %}
 

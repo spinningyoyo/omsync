@@ -1,6 +1,18 @@
 // HTTP client for the local omsync extension API (/api/extension/v1/*).
 
 const REQUEST_TIMEOUT_MS = 15000;
+export const EXTENSION_PROTOCOL_VERSION = 1;
+
+function extensionHeaders() {
+  const version =
+    typeof chrome !== "undefined" && chrome.runtime?.getManifest
+      ? chrome.runtime.getManifest().version || ""
+      : "";
+  return {
+    ...(version ? { "X-Omsync-Extension-Version": version } : {}),
+    "X-Omsync-Protocol": String(EXTENSION_PROTOCOL_VERSION),
+  };
+}
 
 async function apiFetch(omsyncUrl, token, path, options = {}) {
   const controller = new AbortController();
@@ -8,6 +20,7 @@ async function apiFetch(omsyncUrl, token, path, options = {}) {
   try {
     const headers = {
       Authorization: `Bearer ${token}`,
+      ...extensionHeaders(),
       ...(options.headers || {}),
     };
     const response = await fetch(`${omsyncUrl}${path}`, {

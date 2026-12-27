@@ -2,6 +2,9 @@
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.wheel.force-include]
+"extension" = "omsync/_extension_bundle"
+
 [project]
 name = "omsync"
 version = "0.2.1"
@@ -21,6 +24,7 @@ dependencies = [
     "python-multipart",
     "ofxparse>=0.21",
     "openpyxl>=3.1.5",
+    "certifi",
     "omsync-nursery>=0.3,<0.4",
     "pyobjc-framework-localauthentication>=13.0 ; sys_platform == 'darwin'",
     "winrt-runtime>=4.1.0 ; sys_platform == 'win32'",
@@ -113,6 +117,8 @@ max-complexity = 10  # ruff's default; split a function that grows past it, do n
 "src/omsync/ingest/connectors/banks/*.py" = ["S105"]
 "src/omsync/receipts/connectors/*.py" = ["S105"]
 "src/omsync/core/owner.py" = ["N817"]  # LA is Apple's own name for the LocalAuthentication framework
+"src/omsync/core/extension_bundle.py" = ["S603", "S606"]  # Finder/Explorer/xdg-open with fixed arguments
+"src/omsync/core/updates.py" = ["S310", "S603"]  # HTTPS-only GitHub API/wheel download + uv tool install
 "src/omsync/ingest/connectors/browser.py" = ["S603"]  # Chrome with fixed arguments
 "src/omsync/reconcile/rules/base.py" = ["A002"]  # `credits` is the domain word, not site.credits (A001 in transfers.py)
 "src/omsync/core/logs.py" = ["N802"]  # overrides logging.Formatter.formatException

@@ -54,6 +54,6 @@
 
 {% block frag_extension_panel %}
 {% from "settings/sync_parts.html" import extension_panel, extension_trigger with context %}
-{{ extension_panel(extension_token, extension_profile, extension_new_token, message, error, seen=extension_seen) }}
-<span id="extension-popover-content" class="contents" hx-swap-oob="true">{{ extension_trigger(extension_token, seen=extension_seen) }}</span>
+{{ extension_panel(extension_token, extension_profile, extension_new_token, message, error, seen=extension_seen, compat=extension_compat, extension_dir=extension_dir) }}
+<span id="extension-popover-content" class="contents" hx-swap-oob="true">{{ extension_trigger(extension_token, seen=extension_seen, compat=extension_compat) }}</span>
 {% endblock %}

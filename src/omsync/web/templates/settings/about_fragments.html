@@ -1,0 +1,7 @@
+{# HTMX fragment for the Updates section on Settings -> About. A block renders without this file's
+   top-level code, so it imports its macro inside the block. #}
+
+{% block frag_about_updates %}
+{% from "settings/about_parts.html" import about_updates %}
+{{ about_updates(version, check_updates, update_info, dev_checkout, message, error) }}
+{% endblock %}

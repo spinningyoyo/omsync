@@ -4,8 +4,12 @@ import dataclasses
 import logging
 import shutil
 import signal
+import socket
 import sqlite3
 import tempfile
+import threading
+import time
+import webbrowser
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import date
@@ -18,15 +22,18 @@ import uvicorn
 from alembic import command
 from sqlalchemy.orm import Session
 
+from omsync import __version__
 from omsync.cli.common import fail, load_settings_or_exit
 from omsync.cli.groups import app, db_app
 from omsync.core import backups
 from omsync.core.db import database_url, make_engine
 from omsync.core.doctor import run_checks
-from omsync.core.locks import SERVE_LOCK_NAME, LockBusy, exclusive_lock
+from omsync.core.extension_bundle import sync_extension_dir
+from omsync.core.locks import SERVE_LOCK_NAME, SYNC_LOCK_NAME, LockBusy, exclusive_lock
 from omsync.core.logs import close_logging, setup_logging
 from omsync.core.schema import alembic_config, head_revision
 from omsync.core.settings import Settings, load_settings
+from omsync.core.updates import check_in_background, run_self_update
 from omsync.demo import is_demo_dir
 from omsync.demo.build import build_demo
 from omsync.demo.site import DemoSite
@@ -66,10 +73,65 @@ def doctor() -> None:
 
 
 @app.command()
+def update(
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Reinstall even if already on the latest release."),
+    ] = False,
+) -> None:
+    """Upgrade an installed omsync app to the latest GitHub release without requiring git."""
+    settings = load_settings_or_exit()
+    if settings.data_dir.is_dir():
+        try:
+            with (
+                exclusive_lock(settings.data_dir / SERVE_LOCK_NAME),
+                exclusive_lock(settings.data_dir / SYNC_LOCK_NAME),
+            ):
+                ok, message = run_self_update(settings, __version__, force=force)
+        except LockBusy:
+            fail("Stop omsync and wait for any sync to finish before updating.")
+    else:
+        ok, message = run_self_update(settings, __version__, force=force)
+    typer.echo(message)
+    if not ok:
+        raise typer.Exit(code=1)
+    if "Updated omsync" in message:
+        typer.echo("Restart omsync, then click Reload in the omsync Chrome extension popup.")
+
+
+def _open_browser_when_ready(host: str, port: int) -> None:
+    """Wait briefly until the local server accepts connections, then open the app in Chrome."""
+
+    def _wait_and_open() -> None:
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection((host, port), timeout=0.5):
+                    webbrowser.open(f"http://{host}:{port}")
+                    return
+            except OSError:
+                time.sleep(0.2)
+
+    threading.Thread(target=_wait_and_open, name="omsync-open-browser", daemon=True).start()
+
+
+def _run_server(app: object, host: str, port: int) -> None:
+    """Run uvicorn with its Server handle on app.state so POST /quit can stop it cleanly."""
+    config = uvicorn.Config(app, host=host, port=port)  # type: ignore[arg-type]
+    server = uvicorn.Server(config)
+    app.state.server = server  # type: ignore[attr-defined]
+    server.run()
+
+
+@app.command()
 def serve(
     demo: Annotated[
         bool,
         typer.Option("--demo", help="Serve the made-up demo, even when a ledger exists."),
+    ] = False,
+    open_browser: Annotated[
+        bool,
+        typer.Option("--open", help="Open omsync in your default browser once it starts."),
     ] = False,
 ) -> None:
     """Run the web app on the configured host.
@@ -93,19 +155,23 @@ def serve(
                 f"No ledger was found at {settings.db_path}, so this is the demo, with made-up "
                 "data. To start a real ledger, see Settings → Guides → Start your own ledger."
             )
-        _serve_demo(settings)
+        _serve_demo(settings, open_browser=open_browser)
         return
     setup_logging(settings.data_dir)
     try:
         with exclusive_lock(settings.data_dir / SERVE_LOCK_NAME):
             upgrade_database(settings)
+            sync_extension_dir(settings)
             _run_automatic_step(settings)
-            uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+            check_in_background(settings, __version__)
+            if open_browser:
+                _open_browser_when_ready(settings.host, settings.port)
+            _run_server(create_app(settings), settings.host, settings.port)
     except LockBusy:
         fail("omsync serve is already running or a restore is in progress. Stop it first.")
 
 
-def _serve_demo(settings: Settings) -> None:
+def _serve_demo(settings: Settings, *, open_browser: bool = False) -> None:
     """Build the demo in a temporary directory and serve a copy of it. The directory, and every
     change made in the demo, is deleted when the server stops."""
     with tempfile.TemporaryDirectory(prefix="omsync-demo-") as tmp, _exit_on_terminate():
@@ -123,11 +189,9 @@ def _serve_demo(settings: Settings) -> None:
         setup_logging(demo_settings.data_dir)
         site = DemoSite(pristine=pristine)
         try:
-            uvicorn.run(
-                create_app(demo_settings, demo=site),
-                host=settings.host,
-                port=settings.port,
-            )
+            if open_browser:
+                _open_browser_when_ready(settings.host, settings.port)
+            _run_server(create_app(demo_settings, demo=site), settings.host, settings.port)
         finally:
             close_logging()
 

@@ -8,6 +8,11 @@ from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse
 
 from omsync.core.extension_auth import issue_token, revoke_token, token_info
+from omsync.core.extension_bundle import (
+    ExtensionCompatibility,
+    open_folder_in_os,
+    sync_extension_dir,
+)
 from omsync.core.settings import EXTENSION_BROWSER_PROFILE_CHOICES, update_settings
 from omsync.web.fragments import render_block
 
@@ -33,6 +38,20 @@ def extension_seen_label(request: Request) -> str:
     return f"Active {hours // 24}d ago"
 
 
+def extension_compat_state(request: Request) -> ExtensionCompatibility | None:
+    """Latest observed extension version compatibility, if the extension has contacted omsync."""
+    compat = getattr(request.app.state, "extension_compat", None)
+    return compat if isinstance(compat, ExtensionCompatibility) else None
+
+
+def extension_folder_path(request: Request) -> str:
+    """Return the synced local extension directory path, or empty string in demo mode."""
+    if getattr(request.app.state, "demo", None) is not None:
+        return ""
+    synced = sync_extension_dir(request.app.state.settings)
+    return str(synced) if synced is not None else ""
+
+
 @router.get(f"{PATH}/status", response_model=None)
 def extension_pairing_status(request: Request) -> Response:
     """Return 204 while waiting for the extension to pair, or the updated panel once connected."""
@@ -49,6 +68,7 @@ def generate_extension_token(request: Request) -> HTMLResponse:
     settings = request.app.state.settings
     raw_token = issue_token(settings)
     request.app.state.extension_last_seen = None
+    request.app.state.extension_compat = None
     return _panel_reply(
         request,
         raw_token=raw_token,
@@ -61,7 +81,25 @@ def revoke_extension_token(request: Request) -> HTMLResponse:
     """Revoke the active Chrome extension pairing code."""
     revoke_token(request.app.state.settings)
     request.app.state.extension_last_seen = None
+    request.app.state.extension_compat = None
     return _panel_reply(request, message="Pairing code revoked.")
+
+
+@router.post(f"{PATH}/open-folder", response_class=HTMLResponse)
+def open_extension_folder(request: Request) -> HTMLResponse:
+    """Sync the bundled extension folder if needed and reveal it in Finder or Explorer."""
+    synced = sync_extension_dir(request.app.state.settings)
+    if synced is None or not open_folder_in_os(synced):
+        return _panel_reply(
+            request,
+            status=422,
+            message="Could not open the folder automatically. Copy the path below instead.",
+            error=True,
+        )
+    return _panel_reply(
+        request,
+        message="Opened the extension folder. Choose it with Load unpacked in Chrome.",
+    )
 
 
 @router.post(f"{PATH}/profile", response_class=HTMLResponse)
@@ -108,6 +146,8 @@ def _panel_reply(
         extension_token=token_info(settings),
         extension_profile=settings.extension_browser_profile,
         extension_seen=extension_seen_label(request),
+        extension_compat=extension_compat_state(request),
+        extension_dir=extension_folder_path(request),
         extension_new_token=raw_token,
         message=message,
         error=error,
