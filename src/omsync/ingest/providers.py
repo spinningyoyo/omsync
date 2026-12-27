@@ -9,7 +9,6 @@ Each write is one batch from omsync.core.batches under the caller's idempotency 
 applies once. Adding, editing, and deleting a provider are in omsync.sync.providers.
 """
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -36,7 +35,6 @@ from omsync.ledger.accounts import (
 )
 from omsync.ledger.models import AccountType, Institution, Provider
 
-VAULT_ITEM_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 NAME_MAX = 60
 
 
@@ -70,12 +68,6 @@ def connector_key(value: str) -> str:
         raise ProviderSetupError("Choose a bank from the list.") from None
     if value == DROP_FOLDER:
         raise ProviderSetupError("Choose a bank from the list.")
-    return value
-
-
-def vault_item_id(value: str) -> str:
-    if not VAULT_ITEM_ID.fullmatch(value):
-        raise ProviderSetupError("Choose a login from the search results.")
     return value
 
 

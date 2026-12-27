@@ -4,49 +4,49 @@
 {% from "components/button.html" import link_button %}
 {% from "components/tabs.html" import tabs %}
 {% from "settings/provider_parts.html" import provider_list, receipt_list %}
-{% from "settings/sync_parts.html" import sync_all_control, sync_region, sync_question, vault_control %}
+{% from "settings/sync_parts.html" import extension_control with context %}
 
 {% block settings_page %}
-{% if demo_mode %}
-{{ alert("Demo: sync is off.", variant="info") }}
-{% endif %}
-{% call page_header(page_title, summary) %}
-  {{ vault_control(vault_status, vault_email) }}
-  {{ sync_all_control(sync.running) }}
-{% endcall %}
-{{ sync_region(sync) }}
-<section id="link-accounts" aria-live="polite" class="rounded-xl bg-container p-6 shadow-border-xs empty:hidden"></section>
-{{ sync_question(sync.question, sync.notice) }}
+<div class="flex flex-col gap-6" data-controller="sync-page" data-sync-page-url-value="/settings/sync/refresh">
+  <div id="sync-latest-run" data-latest-run-id="{{ latest_run_id }}" class="hidden"></div>
+  {% if demo_mode %}
+  {{ alert("Demo: sync is off.", variant="info") }}
+  {% endif %}
+  {% call page_header(page_title, summary) %}
+    {{ extension_control(extension_token, extension_profile, seen=extension_seen) }}
+  {% endcall %}
+  <section id="link-accounts" aria-live="polite" class="rounded-xl bg-container p-6 shadow-border-xs empty:hidden"></section>
 
-{% set banks_body %}
-<section class="flex flex-col gap-4">
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <div>
-      <h2 class="text-base font-medium text-primary">Banks</h2>
-      <p class="text-xs text-secondary">Banks omsync signs in to, and the accounts each one fetches.</p>
+  {% set banks_body %}
+  <section class="flex flex-col gap-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-medium text-primary">Banks</h2>
+        <p class="text-xs text-secondary">Banks omsync signs in to, and the accounts each one fetches.</p>
+      </div>
+      {{ link_button("Add bank", href="/settings/sync/new/bank", variant="outline", icon="plus") }}
     </div>
-    {{ link_button("Add bank", href="/settings/sync/new/bank", variant="outline", icon="plus") }}
-  </div>
-  {{ provider_list(groups) }}
-</section>
-{% endset %}
+    {{ provider_list(groups) }}
+  </section>
+  {% endset %}
 
-{% set receipts_body %}
-<section class="flex flex-col gap-4">
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <div>
-      <h2 class="text-base font-medium text-primary">Receipts</h2>
-      <p class="text-xs text-secondary">Stores that send itemized receipts.</p>
+  {% set receipts_body %}
+  <section class="flex flex-col gap-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-medium text-primary">Receipts</h2>
+        <p class="text-xs text-secondary">Stores that send itemized receipts.</p>
+      </div>
+      {{ link_button("Add store", href="/settings/sync/new/receipt", variant="outline", icon="plus") }}
     </div>
-    {{ link_button("Add store", href="/settings/sync/new/receipt", variant="outline", icon="plus") }}
-  </div>
-  {{ receipt_list(receipt_cards) }}
-</section>
-{% endset %}
+    {{ receipt_list(receipt_cards) }}
+  </section>
+  {% endset %}
 
-{{ tabs("sync-tabs", [
-  {"id": "banks", "label": "Banks", "body": banks_body},
-  {"id": "receipts", "label": "Receipts", "body": receipts_body},
-], tab|default("banks"), "Data sync sections", url_param="tab") }}
-<div id="toast-region" aria-live="polite"></div>
+  {{ tabs("sync-tabs", [
+    {"id": "banks", "label": "Banks", "body": banks_body},
+    {"id": "receipts", "label": "Receipts", "body": receipts_body},
+  ], tab|default("banks"), "Data sync sections", url_param="tab") }}
+  <div id="toast-region" aria-live="polite"></div>
+</div>
 {% endblock %}

@@ -13,7 +13,6 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from omsync.core.locks import LockBusy, exclusive_lock
-from omsync.core.vault import VaultError, VaultLocked
 from omsync.ingest.connectors.base import ConnectorError, NeedsUserAction, SyncCancelled
 from omsync.ledger.sync_runs import SyncRun, SyncStatus
 
@@ -61,9 +60,7 @@ def failure_of(exc: Exception) -> tuple[SyncStatus, str]:
         return SyncStatus.cancelled, str(exc)
     if isinstance(exc, NeedsUserAction):
         return SyncStatus.needs_user_action, clip(str(exc)) or "the connector needs you"
-    if isinstance(exc, VaultLocked):
-        return SyncStatus.needs_user_action, "the vault is locked; unlock it and sync again"
-    if isinstance(exc, ConnectorError | VaultError):
+    if isinstance(exc, ConnectorError):
         return SyncStatus.failed, clip(str(exc)) or "the connector failed"
     # The exception text of an unexpected error can hold anything, so only its type is kept.
     return SyncStatus.failed, f"unexpected error ({type(exc).__name__})"

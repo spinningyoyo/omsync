@@ -1,6 +1,6 @@
 """View data for the Settings pages: the sub-nav, and the rows and labels the templates draw.
 
-Nothing here reads the database or the vault. Account numbers appear only as ••last4, and file
+Nothing here reads the database. Account numbers appear only as ••last4, and file
 names and messages pass through mask_account_numbers before they are shown.
 """
 
@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from uuid import uuid4
 
+from omsync.ingest.connectors.base import SyncMode
+from omsync.ingest.connectors.registry import find_connector as find_bank_connector
 from omsync.ingest.discovery import DiscoveredAccount, mask_account_numbers
 from omsync.ingest.institutions import AccountLine, InstitutionGroup, ProviderLine
 from omsync.ingest.pipeline import ImportReport
@@ -139,9 +141,6 @@ class ProviderCardView:
     name: str
     kind: ProviderKind
     logo_key: str
-    login: str  # whether a vault login is picked, or how you sign in
-    locked: bool  # the vault is locked, so a login search cannot run
-    sync_busy: bool  # a sync job is running, so this provider's Sync button is disabled
     sync: SyncView | None
     edit_key: str
     delete_key: str
@@ -150,8 +149,7 @@ class ProviderCardView:
     choices: list[AccountChoiceView] = field(default_factory=list)
     receipt_count: int = 0
     latest_date: date | None = None
-    uses_vault: bool = True  # the connector can sign in with a vault login
-    login_picked: bool = False  # a vault login is picked, so its edit dialog can name it
+    sync_mode: str = SyncMode.folder.value  # folder or extension
 
     @property
     def open_accounts(self) -> list[AccountRowView]:
@@ -172,12 +170,9 @@ class InstitutionGroupView:
 
 def receipt_card_view(
     profile: VendorProfile,
-    login: str,
     receipt_count: int,
     latest_date: date | None,
     *,
-    locked: bool,
-    busy: bool,
     run: RecentSync | None,
 ) -> ProviderCardView:
     connector = find_connector(profile.vendor_key)
@@ -186,31 +181,22 @@ def receipt_card_view(
         name=profile.name,
         kind=ProviderKind.receipt,
         logo_key=profile.vendor_key,
-        login=login,
-        locked=locked,
-        sync_busy=busy,
         sync=_run_view(run),
         edit_key=uuid4().hex,
         delete_key=uuid4().hex,
         synced_at=run.started_at if run is not None else None,
         receipt_count=receipt_count,
         latest_date=latest_date,
-        uses_vault=connector is not None and connector.uses_vault,
-        login_picked=profile.vault_item_id is not None,
+        sync_mode=(connector.sync_mode.value if connector is not None else SyncMode.folder.value),
     )
 
 
-def institution_group_view(
-    group: InstitutionGroup, logins: dict[str, str], locked: bool, busy: bool
-) -> InstitutionGroupView:
+def institution_group_view(group: InstitutionGroup) -> InstitutionGroupView:
     """One institution's providers, and its open accounts that no provider fetches."""
     return InstitutionGroupView(
         key=group.key,
         name=group.name,
-        providers=[
-            provider_card_view(group, provider, logins.get(provider.key, ""), locked, busy)
-            for provider in group.providers
-        ],
+        providers=[provider_card_view(group, provider) for provider in group.providers],
         not_synced=[
             account_row(account)
             for account in group.accounts
@@ -219,18 +205,14 @@ def institution_group_view(
     )
 
 
-def provider_card_view(
-    group: InstitutionGroup, provider: ProviderLine, login: str, locked: bool, busy: bool
-) -> ProviderCardView:
+def provider_card_view(group: InstitutionGroup, provider: ProviderLine) -> ProviderCardView:
     fetched = set(provider.account_ids)
+    connector = find_bank_connector(provider.connector_key)
     return ProviderCardView(
         key=provider.key,
         name=provider.name,
         kind=ProviderKind.bank,
         logo_key=group.key,
-        login=login,
-        locked=locked,
-        sync_busy=busy,
         sync=_run_view(provider.last_sync),
         edit_key=uuid4().hex,
         delete_key=uuid4().hex,
@@ -242,7 +224,7 @@ def provider_card_view(
             if account.id in fetched
             or (not account.closed and group.provider_of(account.id) is None)
         ],
-        login_picked=provider.vault_item_id is not None,
+        sync_mode=(connector.sync_mode.value if connector is not None else SyncMode.folder.value),
     )
 
 

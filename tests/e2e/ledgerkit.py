@@ -186,7 +186,7 @@ def batch_id(output: str) -> int:
 
 def web_client(data_dir: Path) -> TestClient:
     """The web app on a data directory the CLI has already migrated, signed in through the real
-    sign-in route with a fake owner check and no vault."""
+    sign-in route with a fake owner check."""
     client = TestClient(create_app(Settings(data_dir=data_dir), owner_check=FakeOwnerCheck()))
     response = client.post("/sign-in", data={"next": "/"}, follow_redirects=False)
     assert response.status_code == 303, response.text

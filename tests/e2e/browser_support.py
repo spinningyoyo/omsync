@@ -1,10 +1,10 @@
 """The browser journeys' app and checks.
 
 Each journey gets its own copy of the demo's made-up year, served as an ordinary ledger by a
-background uvicorn thread on a free local port. The owner check and the vault are the fakes from
-web_support, and sync is off, so no journey shows a system prompt, runs `bw`, or signs in to a
-real site. A journey uses the app through Chromium, the way the owner does: it finds controls by
-role and the words on screen, checks the result, reloads, and checks it again.
+background uvicorn thread on a free local port. The owner check is the fake from web_support, and
+sync is off, so no journey shows a system prompt or signs in to a real site. A journey uses the
+app through Chromium, the way the owner does: it finds controls by role and the words on screen,
+checks the result, reloads, and checks it again.
 """
 
 import re
@@ -21,21 +21,17 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 from playwright.sync_api import Locator, Page, expect
-from web_support import EMAIL, FakeOwnerCheck, FakeVault
+from web_support import FakeOwnerCheck
 
 from omsync.core.settings import Settings
 from omsync.demo.build import build_demo
 from omsync.web.app import create_app
-from omsync.web.sync_runner import SyncRefused
-
-SYNC_OFF = "Sync is off in the browser journeys."
 
 
 @dataclass(frozen=True)
 class Live:
     app: FastAPI
     url: str
-    vault: FakeVault
 
 
 def build_pristine(root: Path) -> Path:
@@ -49,15 +45,8 @@ def serve(pristine: Path, workdir: Path) -> Iterator[Live]:
     """A fresh copy of the demo data, served as a ledger until the block ends."""
     data = workdir / "data"
     shutil.copytree(pristine, data)
-    vault = FakeVault()
-    settings = Settings(data_dir=data, host="127.0.0.1", email=EMAIL, vault="bitwarden")
-    app = create_app(settings, vault=vault, owner_check=FakeOwnerCheck())
-    app.state.vault_opener = lambda _settings: vault
-
-    def sync_off(*_args: object, **_kwargs: object) -> None:
-        raise SyncRefused(SYNC_OFF)
-
-    app.state.sync_runner.start = sync_off
+    settings = Settings(data_dir=data, host="127.0.0.1")
+    app = create_app(settings, owner_check=FakeOwnerCheck())
     port = _free_port()
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, name="uvicorn-journey", daemon=True)
@@ -68,7 +57,7 @@ def serve(pristine: Path, workdir: Path) -> Iterator[Live]:
             raise RuntimeError("uvicorn did not start for a browser journey")
         time.sleep(0.02)
     try:
-        yield Live(app=app, url=f"http://127.0.0.1:{port}", vault=vault)
+        yield Live(app=app, url=f"http://127.0.0.1:{port}")
     finally:
         server.should_exit = True
         thread.join(timeout=15)

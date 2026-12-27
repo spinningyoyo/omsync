@@ -7,7 +7,6 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-import keyring
 import pytest
 from ledgerkit import web_client
 
@@ -49,8 +48,7 @@ def ids(data: Path, table: str) -> list[int]:
         return [row[0] for row in connection.execute(f'SELECT id FROM "{table}" ORDER BY id')]
 
 
-def test_every_page_opens(demo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(keyring, "get_password", lambda *args: None)  # an empty keychain
+def test_every_page_opens(demo: Path) -> None:
     client = web_client(demo)
     pages = [
         *PAGES,

@@ -1,8 +1,6 @@
 """FastAPI application factory."""
 
-import asyncio
-import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -22,8 +20,6 @@ from omsync.core.money import format_cents
 from omsync.core.owner import OwnerCheck, system_owner_check
 from omsync.core.sessions import LoginRateLimiter, SessionStore
 from omsync.core.settings import Settings, load_settings
-from omsync.core.vault import Vault
-from omsync.core.vaults import open_vault
 from omsync.demo.site import DemoSite
 from omsync.ledger.categories import TYPE_LABELS
 from omsync.ledger.categorize import list_name
@@ -69,90 +65,45 @@ from omsync.web.routes import (
     undo,
 )
 from omsync.web.routes.demo import router as demo_router
+from omsync.web.routes.extension_api import router as extension_api_router
 from omsync.web.routes.settings import router as settings_router
+from omsync.web.routes.settings_extension import router as settings_extension_router
 from omsync.web.routes.settings_providers import router as settings_providers_router
 from omsync.web.routes.settings_rental import router as settings_rental_router
 from omsync.web.routes.settings_tags import router as settings_tags_router
-from omsync.web.routes.settings_vault import router as settings_vault_router
 from omsync.web.routes.settings_vendor_wizard import router as settings_vendor_wizard_router
 from omsync.web.routes.settings_wizard import router as settings_wizard_router
 from omsync.web.row_links import link_items
 from omsync.web.scenes import nursery_scene_ids
 from omsync.web.settings_tokens import MappingTokens
-from omsync.web.sync_runner import SyncRunner
-from omsync.web.vault_logins import LoginNames
-
-IDLE_CHECK_SECONDS = 60
-logger = logging.getLogger(__name__)
-
-
-async def _lock_idle_vault(app: FastAPI) -> None:
-    # The vault is read on each pass, because connect and disconnect replace it at runtime.
-    while True:
-        await asyncio.sleep(IDLE_CHECK_SECONDS)
-        vault = getattr(app.state, "vault", None)
-        if vault is None:
-            continue
-        try:
-            await asyncio.to_thread(vault.expire)
-        except Exception:  # a failed lock must not stop later checks
-            logger.exception("The idle vault lock failed")
-
 
 WEB_DIR = Path(__file__).parent
 TEMPLATES_DIR = WEB_DIR / "templates"
 STATIC_DIR = WEB_DIR / "static"
 
 
-class DynamicHasVault:
-    """Evaluates whether a vault is currently configured on the app at template evaluation time.
-
-    Jinja macro imports capture module globals at initial compilation time. Using a dynamic object
-    allows templates and cached macros to reflect runtime connect/disconnect of Bitwarden without
-    relying on static globals.
-    """
-
-    def __init__(self, app: FastAPI) -> None:
-        self._app = app
-
-    def __bool__(self) -> bool:
-        return self._app.state.vault is not None
-
-    def __repr__(self) -> str:
-        return repr(bool(self))
-
-    def __str__(self) -> str:
-        return str(bool(self))
-
-
 def create_app(
     settings: Settings | None = None,
     *,
-    vault: Vault | None = None,
     owner_check: OwnerCheck | None = None,
     sessions: SessionStore | None = None,
     demo: DemoSite | None = None,
-    vault_opener: Callable[..., Vault | None] | None = None,
 ) -> FastAPI:
     """Build the app. Without explicit settings, they are loaded from the environment and TOML.
 
-    `vault`, `owner_check` and `sessions` can be injected for tests. Otherwise the vault is the one
-    the vault setting names (none by default), sign-in uses the computer's owner check, and
-    sessions go in a new in-memory store. Building the app never opens the database, so tests can
-    point it at a temporary data directory.
+    `owner_check` and `sessions` can be injected for tests. Otherwise sign-in uses the computer's
+    owner check, and sessions go in a new in-memory store. Building the app never opens the
+    database, so tests can point it at a temporary data directory.
 
-    `demo` turns on demo mode: the demo sign-in, the Reset demo action, and the Demo pill. Pass it
-    with DemoVault, which keeps any real vault out of the demo.
+    `demo` turns on demo mode: the demo sign-in, the Reset demo action, and the Demo pill.
     """
     if settings is None:
         settings = load_settings()
     engine = make_engine(database_url(settings))
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        idle_lock = asyncio.create_task(_lock_idle_vault(app))
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
-        idle_lock.cancel()
         engine.dispose()
 
     # No interactive API docs: their pages load scripts from a public CDN, and nothing may leave
@@ -163,17 +114,13 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
-    if vault is None:
-        vault = open_vault(settings)
-    app.state.vault = vault
-    app.state.vault_opener = vault_opener or open_vault
     app.state.owner_check = owner_check if owner_check is not None else system_owner_check()
     app.state.demo = demo
-    app.state.sync_runner = SyncRunner(app.state.session_factory, vault, settings)
     app.state.sessions = sessions if sessions is not None else SessionStore()
     app.state.login_limiter = LoginRateLimiter()
-    app.state.login_names = LoginNames()
     app.state.mapping_tokens = MappingTokens()
+    app.state.extension_last_seen = None
+    app.state.extension_outcomes = {}
 
     templates = Jinja2Blocks(directory=str(TEMPLATES_DIR))
     templates.env.filters["money"] = money_html
@@ -203,7 +150,6 @@ def create_app(
     templates.env.globals["tag_colors"] = TAG_COLORS
     templates.env.globals["new_tag_color"] = random_color
     templates.env.globals["demo_mode"] = demo is not None
-    templates.env.globals["has_vault"] = DynamicHasVault(app)
     app.state.templates = templates
 
     install_guard(app)
@@ -256,14 +202,15 @@ def create_app(
     app.include_router(contacts_detail.router)
     app.include_router(counterparty.router)
     app.include_router(settings_router)
+    app.include_router(settings_extension_router)
     app.include_router(settings_providers_router)
-    app.include_router(settings_vault_router)
     app.include_router(settings_wizard_router)
     app.include_router(settings_vendor_wizard_router)
     app.include_router(settings_rental_router)
     app.include_router(settings_tags_router)
     app.include_router(guides.router)
     app.include_router(demo_router)
+    app.include_router(extension_api_router)
 
     @app.exception_handler(RegisterError)
     def register_error(request: Request, exc: RegisterError) -> HTMLResponse:

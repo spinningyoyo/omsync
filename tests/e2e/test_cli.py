@@ -89,23 +89,23 @@ def test_config_show_and_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
     show = runner.invoke(cli.app, ["config", "show"])
     assert show.exit_code == 0
-    assert "vault" in show.output
+    assert "extension_browser_profile" in show.output
     assert "(default)" in show.output
 
-    set_vault = runner.invoke(cli.app, ["config", "set", "vault", "bitwarden"])
-    assert set_vault.exit_code == 0
-    assert "vault = bitwarden" in set_vault.output
+    set_profile = runner.invoke(cli.app, ["config", "set", "extension_browser_profile", "omsync"])
+    assert set_profile.exit_code == 0
+    assert "extension_browser_profile = omsync" in set_profile.output
 
-    set_email = runner.invoke(cli.app, ["config", "set", "email", "test@example.com"])
-    assert set_email.exit_code == 0
-    assert "email = test@example.com" in set_email.output
+    set_port = runner.invoke(cli.app, ["config", "set", "port", "9000"])
+    assert set_port.exit_code == 0
+    assert "port = 9000" in set_port.output
 
     show_after = runner.invoke(cli.app, ["config", "show"])
     assert show_after.exit_code == 0
-    assert "bitwarden" in show_after.output
-    assert "test@example.com" in show_after.output
+    assert "omsync" in show_after.output
+    assert "9000" in show_after.output
     assert "(omsync.toml)" in show_after.output
 
-    invalid = runner.invoke(cli.app, ["config", "set", "vault", "invalid"])
+    invalid = runner.invoke(cli.app, ["config", "set", "extension_browser_profile", "invalid"])
     assert invalid.exit_code == 1
-    assert "vault must be one of" in invalid.output
+    assert "extension_browser_profile must be one of" in invalid.output

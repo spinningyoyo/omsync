@@ -189,8 +189,8 @@ def account_digits(last4: str | None, alias_last4: str | None = None) -> str:
 
 
 class Provider(Base):
-    """How omsync fetches statements or receipts: a bank connector or a receipt vendor, and its
-    vault login. name is the label its owner chose.
+    """How omsync fetches statements or receipts: a bank connector or a receipt vendor.
+    name is the label its owner chose.
 
     An institution may have several bank providers, each fetching only the accounts it owns (see
     ProviderAccount). A bank provider has an institution. A receipt provider has none and no
@@ -206,9 +206,10 @@ class Provider(Base):
     name: Mapped[str]
     connector_key: Mapped[str]
     institution_id: Mapped[int | None] = mapped_column(ForeignKey("institution.id"), index=True)
-    vault_item_id: Mapped[str | None]
     settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
     enabled: Mapped[bool] = mapped_column(default=True, server_default=true())
+    remote_identity: Mapped[str | None] = mapped_column(String(128), default=None)
+    remote_identity_label: Mapped[str | None] = mapped_column(String(120), default=None)
 
 
 class ProviderAccount(Base):

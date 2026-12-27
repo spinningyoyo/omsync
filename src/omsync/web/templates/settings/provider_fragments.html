@@ -1,38 +1,5 @@
-{# Fragment blocks for the Data sync replies (routes/settings_providers.py and settings_vault.py).
+{# Fragment blocks for the Data sync replies (routes/settings_providers.py).
    Each saved change or undo sends both lists out of band and the toast with it. #}
-
-{% block frag_provider_vault %}
-{% from "settings/parts.html" import vault_results %}
-{{ vault_results(locked, logins, message, form_id="provider-edit-form-" ~ key, choice_required=false) }}
-{% endblock %}
-
-{# The reply to the unlock form that stands in for a locked vault's login results: the form again
-   with why the unlock failed, or a note that it worked. #}
-{% block frag_vault_unlock_inline %}
-{% from "settings/parts.html" import vault_unlock_form %}
-{%- if message %}
-{{ vault_unlock_form(form_id, message) }}
-{%- else %}
-<p class="text-sm text-secondary" role="status">Vault unlocked.</p>
-{%- endif %}
-{% endblock %}
-
-{# The vault panel, with why a change was refused (routes/settings_vault.py), and the status line
-   beside it. #}
-{% block frag_vault_panel %}
-{% from "settings/sync_parts.html" import vault_panel %}
-{% from "components/vault_status.html" import vault_status as vault_status_line, VAULT_STATUS_PAGE %}
-{{ vault_panel(vault_status, email, message, pending, oob) }}
-{%- if vault_status %}
-{{ vault_status_line(vault_status, VAULT_STATUS_PAGE, poll=true, oob=true) }}
-{%- endif %}
-{% endblock %}
-
-{# The vault's status line, as the page's poll sends it. #}
-{% block frag_vault_status %}
-{% from "components/vault_status.html" import vault_status as vault_status_line, VAULT_STATUS_PAGE %}
-{{ vault_status_line(vault_status, VAULT_STATUS_PAGE, poll=true) }}
-{% endblock %}
 
 {% block frag_provider_message %}
 <p class="text-sm {{ 'text-destructive' if error else 'text-primary' }}" role="{{ 'alert' if error else 'status' }}">{{ message }}</p>
@@ -48,20 +15,31 @@
 {{ toast_region(message, batch_id, source="providers") }}
 {% endblock %}
 
-{# A sync's reply: the status region, the question form, and, when the job has ended or was refused
-   while idle, the Sync all button and the lists, which show each provider's last sync. #}
-{% block frag_sync %}
-{% from "settings/sync_parts.html" import sync_region, sync_question, sync_all_control %}
+{# One provider card with an optional inline handoff strip (waiting, error, or reset to idle). #}
+{% block frag_provider_card %}
+{% from "settings/provider_parts.html" import provider_card with context %}
+{{ provider_card(card, handoff=handoff) }}
+{% endblock %}
+
+{# Completed provider card plus OOB updates to the summary, accounts panel, and latest run marker. #}
+{% block frag_provider_synced %}
+{% from "settings/provider_parts.html" import provider_card with context %}
+{% from "layouts/shell_parts.html" import panel_groups %}
+{{ provider_card(card, handoff=handoff) }}
+<p id="page-summary" class="text-sm text-secondary" hx-swap-oob="true">{{ summary }}</p>
+{{ panel_groups(panel, oob=true) }}
+<div id="sync-latest-run" data-latest-run-id="{{ latest_run_id }}" class="hidden" hx-swap-oob="true"></div>
+{% endblock %}
+
+{# Full Data sync refresh when an extension-first sync finishes while this page was in the background. #}
+{% block frag_sync_refresh %}
 {% from "settings/provider_parts.html" import provider_list, receipt_list %}
-{{ sync_region(sync, notice) }}
-{%- if include_question %}
-{{ sync_question(sync.question, sync.notice, oob=true) }}
-{%- endif %}
-{%- if groups is not none %}
-{{ sync_all_control(sync.running, oob=true) }}
+{% from "layouts/shell_parts.html" import panel_groups %}
 {{ provider_list(groups, oob=true) }}
 {{ receipt_list(receipt_cards, oob=true) }}
-{%- endif %}
+<p id="page-summary" class="text-sm text-secondary" hx-swap-oob="true">{{ summary }}</p>
+{{ panel_groups(panel, oob=true) }}
+<div id="sync-latest-run" data-latest-run-id="{{ latest_run_id }}" class="hidden" hx-swap-oob="true"></div>
 {% endblock %}
 
 {% block frag_provider_undone %}
@@ -72,4 +50,10 @@
 {{ provider_list(groups, oob=true) }}
 {{ receipt_list(receipt_cards, oob=true) }}
 {{ panel_groups(panel, oob=true) }}
+{% endblock %}
+
+{% block frag_extension_panel %}
+{% from "settings/sync_parts.html" import extension_panel, extension_trigger with context %}
+{{ extension_panel(extension_token, extension_profile, extension_new_token, message, error, seen=extension_seen) }}
+<span id="extension-popover-content" class="contents" hx-swap-oob="true">{{ extension_trigger(extension_token, seen=extension_seen) }}</span>
 {% endblock %}

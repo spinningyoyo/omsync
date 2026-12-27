@@ -14,12 +14,7 @@
 
 {% block frag_step_login %}
 {% from "settings/parts.html" import login_step %}
-{{ login_step(state, form_key, locked, logins, query, message) }}
-{% endblock %}
-
-{% block frag_vault_results %}
-{% from "settings/parts.html" import vault_results %}
-{{ vault_results(locked, logins, message|default("")) }}
+{{ login_step(state, form_key, message) }}
 {% endblock %}
 
 {% block frag_step_accounts %}

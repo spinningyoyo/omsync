@@ -2,7 +2,6 @@
 // file once, after htmx.min.js.
 import { Application } from "/static/vendor/stimulus.js";
 import accountsPanel from "./controllers/accounts_panel_controller.js";
-import autoSubmit from "./controllers/auto_submit_controller.js";
 import balanceChart from "./controllers/balance_chart_controller.js";
 import barChart from "./controllers/bar_chart_controller.js";
 import categories from "./controllers/categories_controller.js";
@@ -17,7 +16,6 @@ import keySuggest from "./controllers/key_suggest_controller.js";
 import menu from "./controllers/menu_controller.js";
 import nursery from "./controllers/nursery_controller.js";
 import pageDialogs from "./controllers/page_dialogs_controller.js";
-import passwordToggle from "./controllers/password_toggle_controller.js";
 import popover from "./controllers/popover_controller.js";
 import privacyMode from "./controllers/privacy_mode_controller.js";
 import reconcile from "./controllers/reconcile_controller.js";
@@ -27,6 +25,7 @@ import scene from "./controllers/scene_controller.js";
 import sceneSlide from "./controllers/scene_slide_controller.js";
 import selection from "./controllers/selection_controller.js";
 import spendingChart from "./controllers/spending_chart_controller.js";
+import syncPage from "./controllers/sync_page_controller.js";
 import tabs from "./controllers/tabs_controller.js";
 import tagPicker from "./controllers/tag_picker_controller.js";
 import tags from "./controllers/tags_controller.js";
@@ -48,7 +47,6 @@ htmx.config.responseHandling = [
 
 const application = Application.start();
 application.register("accounts-panel", accountsPanel);
-application.register("auto-submit", autoSubmit);
 application.register("balance-chart", balanceChart);
 application.register("bar-chart", barChart);
 application.register("categories", categories);
@@ -59,9 +57,9 @@ application.register("dialog", dialog);
 application.register("donut-chart", donutChart);
 application.register("sankey-chart", sankeyChart);
 application.register("spending-chart", spendingChart);
+application.register("sync-page", syncPage);
 application.register("menu", menu);
 application.register("page-dialogs", pageDialogs);
-application.register("password-toggle", passwordToggle);
 application.register("popover", popover);
 application.register("privacy-mode", privacyMode);
 application.register("reconcile", reconcile);

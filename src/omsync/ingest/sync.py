@@ -8,6 +8,7 @@ escape. A sync always imports the files it fetched, each as its own batch, then 
 provider's accounts with the keywords. A sync cancelled while it fetches imports nothing.
 """
 
+import hashlib
 import logging
 import re
 from dataclasses import dataclass
@@ -20,7 +21,6 @@ from sqlalchemy.orm import Session
 
 from omsync.core.batches import BatchError
 from omsync.core.settings import Settings
-from omsync.core.vault import Vault, VaultError
 from omsync.ingest.connectors.base import (
     Connector,
     ConnectorAccount,
@@ -55,6 +55,31 @@ logger = logging.getLogger(__name__)
 
 LOOKBACK = timedelta(days=45)
 _INSTITUTION_KEY = re.compile(r"[a-z0-9][a-z0-9_-]*")
+FOLDER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_OFX_ACCTID = re.compile(r"<ACCTID>\s*([^<\r\n]+)", re.IGNORECASE)
+
+
+def _free_name(folder: Path, filename: str) -> Path:
+    """folder / filename, or a numbered sibling when a file with that name already exists."""
+    candidate = folder / filename
+    if not candidate.exists():
+        return candidate
+    stem, suffix = candidate.stem, candidate.suffix
+    number = 2
+    while (folder / f"{stem}_{number}{suffix}").exists():
+        number += 1
+    return folder / f"{stem}_{number}{suffix}"
+
+
+@dataclass(frozen=True)
+class StatementPayload:
+    """One raw statement text delivered by the browser extension."""
+
+    last4: str
+    text: str
+    subfolder: str | None = None
+    suffix: str = ".csv"
+    number: int | None = None
 
 
 @dataclass(frozen=True)
@@ -93,7 +118,6 @@ class _Plan:
     institution_key: str
     connector: Connector
     accounts: list[ConnectorAccount]
-    vault_item_id: str | None
 
 
 def bank_sync(
@@ -101,7 +125,6 @@ def bank_sync(
     settings: Settings,
     *,
     provider_key: str,
-    vault: Vault | None,
     prompt: Prompt,
     period: DateRange | None,
 ) -> SyncResult:
@@ -118,15 +141,99 @@ def bank_sync(
         session, [account.account_id for account in plan.accounts], date.today()
     )
     run = start_run(session, plan.provider_id)
-    return _run(
+    return _run(session, settings, run, plan, window=window, prompt=prompt)
+
+
+def bank_ingest_statements(
+    session: Session,
+    settings: Settings,
+    *,
+    provider_key: str,
+    period: DateRange,
+    items: list[StatementPayload],
+    skipped: list[str],
+) -> tuple[SyncResult, int]:
+    """Store extension-downloaded statements under the institution's drop folder, import them,
+    and record a SyncRun. The caller holds the sync lock. Returns (SyncResult, deduplicated)."""
+    plan = _prepare(session, provider_key)
+    run = start_run(session, plan.provider_id)
+    dest = _institution_dir(settings, plan.institution_key)
+    try:
+        fetched, deduplicated = _store_payloads(dest, plan, period, items)
+    except ConnectorError as exc:
+        return _finish(session, run, SyncStatus.failed, 0, str(exc), period), 0
+    partial = "; ".join(skipped) if skipped else None
+    result = _import_fetched(
         session,
         settings,
         run,
         plan,
-        window=window,
-        vault=vault,
-        prompt=prompt,
+        fetched,
+        period,
+        partial_message=partial,
     )
+    return result, deduplicated
+
+
+def _embedded_account_id(suffix: str, text: str) -> str | None:
+    """Return the single OFX/QFX ACCTID if it is valid as a folder name, else None."""
+    if suffix.lower() not in (".ofx", ".qfx"):
+        return None
+    matches = _OFX_ACCTID.findall(text)
+    if len(matches) != 1:
+        return None
+    candidate = matches[0].strip()
+    return candidate if FOLDER_NAME.fullmatch(candidate) else None
+
+
+def _store_payloads(
+    dest: Path,
+    plan: _Plan,
+    period: DateRange,
+    items: list[StatementPayload],
+) -> tuple[list[Path], int]:
+    """Write statement texts into dest/<subfolder>/<year>/, skipping exact content duplicates."""
+    stored: list[Path] = []
+    deduplicated = 0
+    year = str(period.start.year)
+    connector_key = getattr(plan.connector, "key", plan.provider_key) or plan.provider_key
+    for item in items:
+        suffix = item.suffix if item.suffix.startswith(".") else f".{item.suffix}"
+        if suffix.lower() not in (".csv", ".ofx", ".qfx"):
+            raise ConnectorError(f"unsupported statement file type {suffix!r}")
+        embedded_id = _embedded_account_id(suffix, item.text)
+        subfolder = (embedded_id or item.subfolder or item.last4 or "default").strip()
+        if not FOLDER_NAME.fullmatch(subfolder):
+            raise ConnectorError("a statement account ID cannot name a folder")
+        folder = dest / subfolder / year
+        folder.mkdir(parents=True, exist_ok=True)
+        existing = _find_duplicate_file(folder, suffix, item.text)
+        if existing is not None:
+            stored.append(existing)
+            deduplicated += 1
+            continue
+        stem = f"{connector_key}_{item.last4}_{period.start:%Y%m%d}_to_{period.end:%Y%m%d}"
+        if item.number is not None:
+            stem = f"{stem}_{item.number}"
+        target = _free_name(folder, f"{stem}{suffix}")
+        target.write_text(item.text, encoding="utf-8")
+        stored.append(target)
+    return stored, deduplicated
+
+
+def _find_duplicate_file(folder: Path, suffix: str, text: str) -> Path | None:
+    """Return an existing file in folder with the same suffix and SHA-256 content, if any."""
+    target_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    for candidate in sorted(folder.glob(f"*{suffix}")):
+        if not candidate.is_file():
+            continue
+        try:
+            digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        except OSError:
+            continue
+        if digest == target_hash:
+            return candidate
+    return None
 
 
 def _run(
@@ -136,7 +243,6 @@ def _run(
     plan: _Plan,
     *,
     window: DateRange,
-    vault: Vault | None,
     prompt: Prompt,
 ) -> SyncResult:
     partial: PartialFetch | None = None
@@ -144,20 +250,39 @@ def _run(
         fetched = plan.connector.fetch(
             plan.accounts,
             window,
-            vault,
             prompt,
             _institution_dir(settings, plan.institution_key),
-            vault_item_id=plan.vault_item_id,
         )
     except PartialFetch as exc:
         # Some accounts failed and some did not: what was fetched is imported, then reported.
         fetched, partial = exc.files, exc
     except Exception as exc:  # a connector must never crash the caller; its error is the status
         status, message = failure_of(exc)
-        if not isinstance(exc, ConnectorError | VaultError):
+        if not isinstance(exc, ConnectorError):
             logger.exception("Fetch for provider %s failed unexpectedly", plan.provider_key)
         return _finish(session, run, status, 0, message, window)
 
+    return _import_fetched(
+        session,
+        settings,
+        run,
+        plan,
+        fetched,
+        window,
+        partial_message=None if partial is None else str(partial),
+    )
+
+
+def _import_fetched(
+    session: Session,
+    settings: Settings,
+    run: SyncRun,
+    plan: _Plan,
+    fetched: list[Path],
+    window: DateRange,
+    *,
+    partial_message: str | None = None,
+) -> SyncResult:
     try:
         pending = _pending_files(settings, plan.institution_key, fetched)
     except ConnectorError as exc:
@@ -180,14 +305,17 @@ def _run(
         )
         raise
 
-    problems: list[str] = [] if partial is None else [str(partial)]
+    problems: list[str] = [] if partial_message is None else [partial_message]
     if report.failures:
         noun = "file could not" if report.failures == 1 else "files could not"
         problem = f"{report.failures} {noun} be imported"
         unlinked = sorted({f.unmapped_last4 for f in report.files if f.unmapped_last4})
+        other_errors = [f.error for f in report.files if f.error and not f.unmapped_last4]
         if unlinked:
             digits = ", ".join(f"••{last4}" for last4 in unlinked)
             problem += f". No account is linked to the statement account {digits} yet"
+        if other_errors:
+            problem += f": {'; '.join(other_errors)}"
         problems.append(problem)
     with timed(plan.provider_key, "categorize"):
         categorized, categorize_problem = _categorize(session, plan)
@@ -284,8 +412,17 @@ def _prepare(session: Session, provider_key: str) -> _Plan:
         institution_key=institution_key,
         connector=fetching_connector(provider.connector_key),
         accounts=accounts,
-        vault_item_id=provider.vault_item_id,
     )
+
+
+def provider_sync_accounts(session: Session, provider_id: int) -> list[ConnectorAccount]:
+    """Open accounts configured for a bank provider."""
+    return _connector_accounts(session, provider_id)
+
+
+def provider_default_period(session: Session, account_ids: list[int], today: date) -> DateRange:
+    """Default fetch window for a set of bank accounts."""
+    return _default_period(session, account_ids, today)
 
 
 def _connector_accounts(session: Session, provider_id: int) -> list[ConnectorAccount]:

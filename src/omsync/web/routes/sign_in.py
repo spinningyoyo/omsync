@@ -88,8 +88,6 @@ def sign_out(request: Request) -> RedirectResponse:
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         state.sessions.delete(token)
-    if state.vault is not None:
-        state.vault.lock()
     response = RedirectResponse(SIGN_IN_PATH, status_code=303)
     response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
     return response

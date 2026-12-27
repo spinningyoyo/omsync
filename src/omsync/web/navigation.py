@@ -20,6 +20,7 @@ NAV_GROUPS: tuple[tuple[NavItem, ...], ...] = (
         NavItem("reports", "Reports", "/reports", "chart-pie"),
     ),
     (
+        NavItem("sync", "Data sync", "/settings/sync", "cloud-sync"),
         NavItem("transactions", "Transactions", "/transactions", "credit-card"),
         NavItem("recurring", "Recurring", "/recurring", "calendar-sync"),
         NavItem("categories", "Categories", "/settings/categories", "shapes"),

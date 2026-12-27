@@ -1,20 +1,17 @@
-"""Every test runs with a throwaway HOME, no OMSYNC_* variables, and no keychain, so nothing can
-reach ~/omsync-data, ~/.config/omsync, or real credentials. A test that needs a secret
-monkeypatches keyring itself, which overrides the guard.
+"""Every test runs with a throwaway HOME and no OMSYNC_* variables, so nothing can reach
+~/omsync-data or ~/.config/omsync.
 
 The fixtures also build an empty ledger for the CLI tests, and an app on a temporary data
-directory with a fake vault and a fake owner check for the HTTP tests. Nothing here runs `bw` or
-shows a system prompt."""
+directory with a fake owner check for the HTTP tests. Nothing here shows a system prompt."""
 
 import os
 from pathlib import Path
 
-import keyring
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from ledgerkit import Ledger
-from web_support import FakeOwnerCheck, FakeVault, MakeClient, sign_in
+from web_support import FakeOwnerCheck, MakeClient, sign_in
 
 import omsync.ledger.models  # noqa: F401  registers every table on Base.metadata
 from omsync.core.db import Base
@@ -28,10 +25,6 @@ _PLAYWRIGHT_CACHES = (
     _REAL_HOME / ".cache" / "ms-playwright",
     _REAL_HOME / "AppData" / "Local" / "ms-playwright",
 )
-
-
-def _no_keychain(*args: object, **kwargs: object) -> None:
-    raise RuntimeError("tests must not use the real keychain; monkeypatch keyring instead")
 
 
 @pytest.fixture(autouse=True)
@@ -49,8 +42,6 @@ def _isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest
     monkeypatch.setenv("USERPROFILE", home)  # Path.home() on Windows
     for name in [name for name in os.environ if name.startswith("OMSYNC_")]:
         monkeypatch.delenv(name)
-    for name in ("get_password", "set_password", "delete_password"):
-        monkeypatch.setattr(keyring, name, _no_keychain)
 
 
 @pytest.fixture
@@ -63,23 +54,16 @@ def ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ledger:
 
 
 @pytest.fixture
-def vault() -> FakeVault:
-    return FakeVault()
-
-
-@pytest.fixture
 def owner_check() -> FakeOwnerCheck:
     return FakeOwnerCheck()
 
 
 @pytest.fixture
-def make_client(tmp_path: Path, vault: FakeVault, owner_check: FakeOwnerCheck) -> MakeClient:
+def make_client(tmp_path: Path, owner_check: FakeOwnerCheck) -> MakeClient:
     """Build a client on a fresh app with the schema created in a temporary database."""
 
     def build(sessions: SessionStore | None = None) -> TestClient:
-        app = create_app(
-            Settings(data_dir=tmp_path), vault=vault, owner_check=owner_check, sessions=sessions
-        )
+        app = create_app(Settings(data_dir=tmp_path), owner_check=owner_check, sessions=sessions)
         Base.metadata.create_all(app.state.engine)
         return TestClient(app)
 
@@ -114,11 +98,10 @@ def demo_pristine(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture
-def live(demo_pristine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """The app the journeys drive. The keychain holds no vault API key, as on a new install."""
+def live(demo_pristine: Path, tmp_path: Path):
+    """The app the journeys drive."""
     from browser_support import serve
 
-    monkeypatch.setattr(keyring, "get_password", lambda *args, **kwargs: None)
     with serve(demo_pristine, tmp_path) as app:
         yield app
 

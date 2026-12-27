@@ -8,7 +8,6 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from starlette.datastructures import FormData
 
-from omsync.core.vault import LoginSummary, Vault, is_locked
 from omsync.ingest.discovery import scan_statement_files, suggested_account
 from omsync.ingest.institutions import institution_accounts
 from omsync.ingest.pipeline import ImportReport, import_institution
@@ -40,7 +39,6 @@ from omsync.web.settings_views import (
     mapping_row,
     type_choices,
 )
-from omsync.web.vault_logins import VaultActionError, search_logins
 
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
@@ -83,7 +81,7 @@ def choose_connector(
     connector: Annotated[str, Form()] = "",
     idempotency_key: Annotated[str, Form()] = "",
 ) -> HTMLResponse:
-    """Check the institution, the provider's key, and the bank, then go on to the vault login."""
+    """Check the institution, the provider's key, and the bank, then go on to the next step."""
     key_value = idempotency_key or uuid4().hex
     try:
         setup = provider_setup(
@@ -109,19 +107,12 @@ def choose_connector(
         setup.connector_key,
         setup.provider_key,
     )
-    vault = request.app.state.vault
-    locked = is_locked(vault)
-    logins, query = _initial_vault_logins(request, vault, state, locked=locked)
     return _step(
         request,
         "frag_step_login",
-        **_login_context(
-            state,
-            locked=locked,
-            form_key=uuid4().hex,
-            logins=logins,
-            query=query,
-        ),
+        state=state,
+        form_key=uuid4().hex,
+        message="",
     )
 
 
@@ -143,46 +134,7 @@ def back_to_setup(
     )
 
 
-# Step 2: vault login
-
-
-@router.get(f"{WIZARD}/logins", response_class=HTMLResponse)
-def search_vault(
-    request: Request,
-    institution: str = "",
-    name: str = "",
-    connector: str = "",
-    provider: str = "",
-    q: str = "",
-) -> HTMLResponse:
-    """The login results for a search, debounced in the browser. A locked vault shows the unlock
-    form in their place. Nothing is saved by a search."""
-    vault = request.app.state.vault
-    state = _state(institution, name, connector, provider)
-    query = q.strip()
-    if is_locked(vault):
-        return _fragment(
-            request, "frag_vault_results", state=state, locked=True, logins=None, query=query
-        )
-    if vault is None or not query:
-        return _fragment(
-            request, "frag_vault_results", state=state, locked=False, logins=None, query=query
-        )
-    try:
-        logins = search_logins(vault, query, request.app.state.login_names)
-    except VaultActionError as exc:
-        return _fragment(
-            request,
-            "frag_vault_results",
-            state=state,
-            locked=False,
-            logins=None,
-            query=query,
-            message=exc.message,
-        )
-    return _fragment(
-        request, "frag_vault_results", state=state, locked=False, logins=logins, query=query
-    )
+# Step 2: sign-in confirmation
 
 
 @router.post(f"{WIZARD}/login", response_class=HTMLResponse)
@@ -193,11 +145,10 @@ def save_login(
     name: Annotated[str, Form()] = "",
     connector: Annotated[str, Form()] = "",
     provider: Annotated[str, Form()] = "",
-    vault_item_id: Annotated[str, Form()] = "",
     idempotency_key: Annotated[str, Form()] = "",
 ) -> HTMLResponse:
-    """Save the provider with its bank and vault login, as one batch. Its institution is created
-    first when it is new."""
+    """Save the provider with its bank, as one batch. Its institution is created first when it is
+    new."""
     state = _state(institution, name, connector, provider)
     try:
         add_bank_provider(
@@ -206,26 +157,16 @@ def save_login(
             name=name,
             provider=provider,
             connector=connector,
-            vault_login=vault_item_id or None,
-            has_vault=request.app.state.vault is not None,
             idempotency_key=idempotency_key or uuid4().hex,
         )
     except ProviderSetupError as exc:
-        vault = request.app.state.vault
-        locked = is_locked(vault)
-        logins, query = _initial_vault_logins(request, vault, state, locked=locked)
         return _step(
             request,
             "frag_step_login",
             422,
-            **_login_context(
-                state,
-                locked=locked,
-                form_key=uuid4().hex,
-                logins=logins,
-                query=query,
-                message=str(exc),
-            ),
+            state=state,
+            form_key=uuid4().hex,
+            message=str(exc),
         )
     return _step(
         request,
@@ -481,48 +422,6 @@ def _setup_context(state: WizardState, form_key: str, message: str) -> dict[str,
     return {
         "state": state,
         "connectors": connector_choices(),
-        "form_key": form_key,
-        "message": message,
-    }
-
-
-def _initial_vault_logins(
-    request: Request,
-    vault: Vault | None,
-    state: WizardState,
-    *,
-    locked: bool,
-) -> tuple[list[LoginSummary] | None, str]:
-    if vault is None or locked:
-        return None, ""
-    for candidate in (state.name, state.institution):
-        query = candidate.strip()
-        if not query:
-            continue
-        try:
-            logins = search_logins(vault, query, request.app.state.login_names)
-        except VaultActionError:
-            continue
-        if logins:
-            return logins, query
-    query = (state.name or state.institution).strip()
-    return None, query
-
-
-def _login_context(
-    state: WizardState,
-    *,
-    locked: bool,
-    form_key: str,
-    logins: list[LoginSummary] | None = None,
-    query: str = "",
-    message: str = "",
-) -> dict[str, object]:
-    return {
-        "state": state,
-        "locked": locked,
-        "logins": logins,
-        "query": query,
         "form_key": form_key,
         "message": message,
     }

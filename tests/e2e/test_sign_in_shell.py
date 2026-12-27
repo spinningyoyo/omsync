@@ -1,8 +1,7 @@
 """Browser smoke test: signing in lands on Home.
 
-The app runs in a background uvicorn thread on a free local port. Its data directory is temporary,
-it has no vault, and its owner check is a fake, so no test shows a system prompt or touches the
-keychain or the real data directory."""
+The app runs in a background uvicorn thread on a free local port. Its data directory is temporary
+and its owner check is a fake, so no test shows a system prompt or touches the real data dir."""
 
 import socket
 import threading

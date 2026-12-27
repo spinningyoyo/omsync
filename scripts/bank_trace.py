@@ -1,4 +1,5 @@
-"""Read a capture from scripts/bank_record.py. Prints names, lengths, and places, never values.
+"""Read a capture from scripts/bank_record.py or an omsync extension capture JSON. Prints names,
+lengths, and places, never values.
 
     uv run python scripts/bank_trace.py <capture>            # requests that look like downloads
     uv run python scripts/bank_trace.py <capture> <regex>    # trace the requests matching regex
@@ -30,11 +31,20 @@ MIN_TRACED_LENGTH = 8  # shorter values match almost everything
 
 
 class Capture:
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
-        with (folder / "events.jsonl").open() as log:
-            self.events = [json.loads(line) for line in log]
-        self.start = self.events[0]["t"]
+    def __init__(self, source: Path) -> None:
+        self.folder: Path | None = None
+        self._inline_bodies: dict[str, str] | None = None
+        self._inline_snaps: dict[str, Any] | None = None
+        if source.is_file():
+            payload = json.loads(source.read_text(encoding="utf-8"))
+            self.events = payload.get("events", [])
+            self._inline_bodies = payload.get("bodies", {})
+            self._inline_snaps = payload.get("snaps", {})
+        else:
+            self.folder = source
+            with (source / "events.jsonl").open(encoding="utf-8") as log:
+                self.events = [json.loads(line) for line in log]
+        self.start = self.events[0]["t"] if self.events else 0.0
         self.requests = {
             e["rid"]: e
             for e in self.events
@@ -46,6 +56,14 @@ class Capture:
                 self.sent_headers.setdefault(event["rid"], {}).update(event["headers"])
         self.traffic = list(self._traffic())
         self.stored = list(self._stored())
+
+    def _read_body(self, name: str) -> str | None:
+        if self._inline_bodies is not None:
+            return self._inline_bodies.get(name)
+        if self.folder is None:
+            return None
+        body = self.folder / "bodies" / name
+        return body.read_text(errors="replace") if body.exists() else None
 
     def place(self, event: dict[str, Any]) -> str:
         url = urlsplit(self.requests.get(event.get("rid"), {}).get("url", event.get("url", "")))
@@ -59,9 +77,8 @@ class Capture:
     def _traffic(self):
         for event in self.events:
             if event["kind"] == "body":
-                body = self.folder / "bodies" / event["file"]
-                if body.exists():
-                    text = body.read_text(errors="replace")
+                text = self._read_body(event["file"])
+                if text is not None:
                     yield self.sent_at(event), f"response body {self.place(event)}", text
             elif event["kind"] == "response_extra":
                 for name, value in (event.get("headers") or {}).items():
@@ -74,15 +91,32 @@ class Capture:
                     yield event["t"], f"earlier request body {self.place(event)}", event["post"]
 
     def _stored(self):
+        if self._inline_snaps is not None:
+            yield from self._stored_inline(self._inline_snaps)
+            return
+        if self.folder is None:
+            return
         for path in sorted((self.folder / "snaps").glob("cookies-*")):
-            for cookie in json.loads(path.read_text()):
+            for cookie in json.loads(path.read_text(encoding="utf-8")):
                 label = f"cookie {cookie['name']} @{cookie['domain']}"
                 yield label, str(cookie.get("value", ""))
         for path in sorted((self.folder / "snaps").glob("storage-*")):
-            page = json.loads(path.read_text())
-            for area in ("local", "session"):
-                for key, value in page[area].items():
-                    yield f"{area}Storage {key} @{page['href'][:50]}", str(value)
+            page = json.loads(path.read_text(encoding="utf-8"))
+            yield from self._stored_page(page)
+
+    def _stored_inline(self, snaps: dict[str, Any]):
+        for cookie in snaps.get("cookies") or []:
+            label = f"cookie {cookie['name']} @{cookie['domain']}"
+            yield label, str(cookie.get("value", ""))
+        for page in snaps.get("storage") or []:
+            yield from self._stored_page(page)
+
+    @staticmethod
+    def _stored_page(page: dict[str, Any]):
+        href = str(page.get("href", ""))[:50]
+        for area in ("local", "session"):
+            for key, value in (page.get(area) or {}).items():
+                yield f"{area}Storage {key} @{href}", str(value)
 
     def sources(self, value: str, before: float) -> tuple[list[tuple[int, str]], list[str]]:
         forms = {value, unquote(value), quote(value, safe="")}

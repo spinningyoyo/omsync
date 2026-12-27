@@ -5,13 +5,3 @@
 {% from "settings/vendor_wizard_parts.html" import vendor_setup_step %}
 {{ vendor_setup_step(state, connectors, form_key, message) }}
 {% endblock %}
-
-{% block frag_step_login %}
-{% from "settings/vendor_wizard_parts.html" import vendor_login_step %}
-{{ vendor_login_step(state, form_key, locked, logins, query, message) }}
-{% endblock %}
-
-{% block frag_vault_results %}
-{% from "settings/parts.html" import vault_results %}
-{{ vault_results(locked, logins, message, form_id="vendor-login-form", choice_required=false) }}
-{% endblock %}

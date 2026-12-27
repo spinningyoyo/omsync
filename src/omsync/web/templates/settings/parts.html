@@ -7,7 +7,6 @@
 {% from "components/button.html" import button, link_button %}
 {% from "components/dialog.html" import dialog with context %}
 {% from "components/pill.html" import pill with context %}
-{% from "components/password_field.html" import password_field %}
 {% from "components/table.html" import table %}
 
 {% macro settings_nav(sections, active_href) -%}
@@ -115,67 +114,11 @@
 </div>
 {%- endmacro %}
 
-{# The results region of the vault search: a button that opens the vault panel when the vault is
-   locked, otherwise the matching logins as radio buttons. Each radio belongs to the form named by
-   form_id, so the search can sit beside that form rather than inside it. The search that holds this
-   region runs again once the vault is unlocked. #}
-{% macro vault_results(locked, logins, message="", form_id="login-form", choice_required=true) -%}
-{%- if locked and demo_mode %}
-<p class="rounded-lg border border-divider p-4 text-sm text-secondary">Demo: sync is off.</p>
-{%- elif locked %}
-{{ vault_unlock_form(form_id) }}
-{%- elif message %}
-{{ step_error(message) }}
-{%- elif logins is none %}
-<p class="text-sm text-secondary">Type part of a login's name to find it.</p>
-{%- elif not logins %}
-<p class="text-sm text-secondary">No logins match this search.</p>
-{%- else %}
-<fieldset class="flex flex-col gap-1">
-  <legend class="text-sm font-medium text-primary">Logins</legend>
-  {%- for item in logins %}
-  <label class="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-primary hover:bg-container-hover">
-    <input type="radio" name="vault_item_id" value="{{ item.id }}" form="{{ form_id }}"{% if choice_required %} required{% endif %}>
-    <span>{{ item.name or "Unnamed login" }}</span>
-  </label>
-  {%- endfor %}
-</fieldset>
-{%- endif %}
-{%- endmacro %}
-
-{# The unlock form in place of a locked vault's login results, so a dialog never sends you to the
-   page's vault panel, which the dialog covers. It replaces itself: with its reason when the unlock
-   fails, or with a note when it works, and the vault-unlocked event then runs the search again.
-   form_id names the form the results belong to, so each copy's password field has its own id. #}
-{% macro vault_unlock_form(form_id, message="") -%}
-<form class="flex flex-col gap-3 rounded-lg border border-divider p-3" hx-post="/settings/sync/vault/unlock" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button[type='submit']">
-  <input type="hidden" name="place" value="inline">
-  <input type="hidden" name="form_id" value="{{ form_id }}">
-  <p class="text-sm text-primary">Vault locked. Enter your master password (not stored).</p>
-  {{ step_error(message) }}
-  {{ password_field(field_id=form_id ~ "-password") }}
-  <div class="flex justify-end">{{ button("Unlock", variant="primary", size="sm", type="submit", busy_text="Unlocking…") }}</div>
-</form>
-{%- endmacro %}
-
-{# Step 2: the vault login. Its search is debounced; saving adds the provider with this login as one
-   batch. Without a vault, the step only says that you sign in at the bank. #}
-{% macro login_step(state, form_key, locked, logins, query, message="") -%}
+{# Step 2: confirm sign-in mode and save the provider. #}
+{% macro login_step(state, form_key, message="") -%}
 <div id="wizard-step" class="flex flex-col gap-6">
-  {%- if has_vault %}
-  {{ step_heading(2, "Vault login") }}
-  <p class="text-sm text-secondary">Pick the vault login for {{ state.name }}. The password is never stored.</p>
-  <label class="form-field">
-    <span class="form-field__label">Search logins</span>
-    <input type="search" name="q" value="{{ query }}" autocomplete="off" class="form-field__input" aria-controls="vault-results" hx-get="/settings/sync/new/bank/logins" hx-trigger="input changed delay:300ms, search, vault-unlocked from:body" hx-target="#vault-results" hx-include="#login-form">
-  </label>
-  <div id="vault-results" aria-live="polite" class="flex flex-col gap-2">
-    {{ vault_results(locked, logins, "") }}
-  </div>
-  {%- else %}
   {{ step_heading(2, "Sign-in") }}
-  <p class="text-sm text-secondary">At each sync, you sign in to {{ state.name }} in the browser window that opens.</p>
-  {%- endif %}
+  <p class="text-sm text-secondary">At each sync, sign in to {{ state.name }} in Chrome and click the omsync extension to fetch statements.</p>
   <form id="login-form" class="flex flex-col gap-4" hx-post="/settings/sync/new/bank/login" hx-target="#wizard-step" hx-swap="outerHTML">
     {{ state_fields(state, form_key) }}
     {{ step_error(message) }}

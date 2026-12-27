@@ -65,31 +65,29 @@ def read_provider_files(
     missing folder has no files. Commits."""
     folder = vendor.provider_folder(settings.receipts_dir, provider_key)
     files = vendor.discover(folder) if folder.is_dir() else []
-    vendor_folder = settings.receipts_dir / vendor.folder
-    by_id: dict[str, tuple[Receipt, Path]] = {}
-    conflicts: set[str] = set()
-    problems: list[FileProblem] = []
-    for path in files:
-        label = path.relative_to(vendor_folder).as_posix()
-        try:
-            parsed = vendor.parse(path, provider_key)
-        except ValueError as exc:
-            problems.append(FileProblem(label, str(exc)))
-            continue
-        except Exception as exc:  # noqa: BLE001  one bad file must not hide the others
-            logger.warning("Could not read receipt file (%s)", type(exc).__name__)
-            problems.append(FileProblem(label, f"could not be read ({type(exc).__name__})"))
-            continue
-        for receipt in parsed:
-            known = by_id.get(receipt.receipt_id)
-            if known is None:
-                by_id[receipt.receipt_id] = (receipt, path)
-            elif known[0].revision != receipt.revision:
-                conflicts.add(receipt.receipt_id)
-    for receipt_id in sorted(conflicts):
-        by_id.pop(receipt_id, None)
-        problems.append(FileProblem(receipt_id, "two files describe it differently"))
+    return read_receipt_files(
+        session,
+        settings,
+        vendor,
+        files,
+        provider_id=provider_id,
+        provider_key=provider_key,
+    )
 
+
+def read_receipt_files(
+    session: Session,
+    settings: Settings,
+    vendor: ReceiptVendor,
+    paths: list[Path] | tuple[Path, ...],
+    *,
+    provider_id: int,
+    provider_key: str,
+) -> ProviderRead:
+    """Parse only the given receipt files and save their receipts under the provider. Commits."""
+    if not paths:
+        return ProviderRead((), 0, 0, Counter(), ())
+    by_id, problems = _parse_receipt_files(settings, vendor, paths, provider_key)
     mine: list[Receipt] = []
     changed = 0
     held_by: Counter[int] = Counter()
@@ -101,4 +99,37 @@ def read_provider_files(
         mine.append(receipt)
         changed += saved.written
     session.commit()
-    return ProviderRead(tuple(mine), len(files), changed, held_by, tuple(problems))
+    return ProviderRead(tuple(mine), len(paths), changed, held_by, tuple(problems))
+
+
+def _parse_receipt_files(
+    settings: Settings,
+    vendor: ReceiptVendor,
+    paths: list[Path] | tuple[Path, ...],
+    provider_key: str,
+) -> tuple[dict[str, tuple[Receipt, Path]], list[FileProblem]]:
+    vendor_folder = settings.receipts_dir / vendor.folder
+    by_id: dict[str, tuple[Receipt, Path]] = {}
+    conflicts: set[str] = set()
+    problems: list[FileProblem] = []
+    for path in paths:
+        label = path.relative_to(vendor_folder).as_posix()
+        try:
+            parsed = vendor.parse(path, provider_key)
+        except ValueError as exc:
+            problems.append(FileProblem(label, str(exc)))
+            continue
+        except Exception as exc:  # noqa: BLE001  one bad file must not hide the others
+            logger.warning("Could not read receipt file %s (%s)", label, type(exc).__name__)
+            problems.append(FileProblem(label, f"could not be read ({type(exc).__name__})"))
+            continue
+        for receipt in parsed:
+            known = by_id.get(receipt.receipt_id)
+            if known is None:
+                by_id[receipt.receipt_id] = (receipt, path)
+            elif known[0].revision != receipt.revision:
+                conflicts.add(receipt.receipt_id)
+    for receipt_id in sorted(conflicts):
+        by_id.pop(receipt_id, None)
+        problems.append(FileProblem(receipt_id, "two files describe it differently"))
+    return by_id, problems

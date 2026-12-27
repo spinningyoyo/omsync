@@ -1,7 +1,8 @@
 """Walmart orders and in-store purchases, read from the JSON files the downloader saves.
 
 Each order is one receipt, built from its line items. Each return or refund on an order yields
-a refund receipt.
+a refund receipt. Raw GraphQL JSON is parsed with Decimal (no floats) into nullable Pydantic
+models so GraphQL null fields on online and in-store orders never crash parsing.
 
 Files: the sync saves one JSON file per order, <provider folder>/<year>/<order ID>.json.
 Money is integer cents.
@@ -12,8 +13,12 @@ import json
 import re
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic.alias_generators import to_camel
 
 from omsync.core import money
 from omsync.receipts.model import (
@@ -38,24 +43,141 @@ class WalmartFileError(ValueError):
     """A Walmart order file cannot be read. The message names the file, never its contents."""
 
 
-def _cents_from_val(val: Any) -> int:
-    if val is None:
+class _Schema(BaseModel):
+    model_config = ConfigDict(extra="ignore", alias_generator=to_camel, populate_by_name=True)
+
+
+class _MoneyValue(_Schema):
+    value: Decimal | int | str | None = None
+    display_value: str | None = None
+
+    def to_cents(self) -> int:
+        if self.value is not None:
+            return _cents_from_val(self.value)
+        if self.display_value is not None:
+            return _cents_from_val(self.display_value)
         return 0
-    if isinstance(val, (int, str)):
-        cleaned = str(val).replace("$", "").replace(",", "").strip()
-        if not cleaned:
+
+
+class _ProductInfo(_Schema):
+    name: str | None = None
+
+
+class _PriceInfo(_Schema):
+    line_price: _MoneyValue | None = None
+    item_price: _MoneyValue | None = None
+    unit_price: _MoneyValue | None = None
+
+    def line_cents(self) -> int:
+        for candidate in (self.line_price, self.item_price, self.unit_price):
+            if candidate is not None and (
+                candidate.value is not None or candidate.display_value is not None
+            ):
+                return candidate.to_cents()
+        return 0
+
+
+class _RawItem(_Schema):
+    name: str | None = None
+    product_info: _ProductInfo | None = None
+    quantity: Decimal | int | str | None = None
+    price_info: _PriceInfo | None = None
+
+
+class _MessagePart(_Schema):
+    text: str | None = None
+
+
+class _StatusMessage(_Schema):
+    parts: list[_MessagePart | None] | None = None
+
+
+class _GroupStatus(_Schema):
+    status_type: str | None = None
+    message: _StatusMessage | None = None
+
+
+class _GroupDate(_Schema):
+    name: str | None = None
+    value: str | None = None
+
+
+class _RawGroup(_Schema):
+    status: _GroupStatus | None = None
+    order_group_dates: list[_GroupDate | None] | None = None
+    items: list[_RawItem | None] | None = None
+
+
+class _PaymentMethod(_Schema):
+    description: str | None = None
+    payment_type: str | None = None
+    display_values: list[str | Decimal | int | None] | None = None
+
+
+class _PriceDetails(_Schema):
+    grand_total: _MoneyValue | None = None
+    order_total: _MoneyValue | None = None
+    sub_total: _MoneyValue | None = None
+    tax_total: _MoneyValue | None = None
+    refund: list[_MoneyValue | None] | _MoneyValue | None = None
+
+    def refund_cents(self) -> int:
+        if self.refund is None:
             return 0
+        entries = self.refund if isinstance(self.refund, list) else [self.refund]
+        return sum(abs(entry.to_cents()) for entry in entries if entry is not None)
+
+
+class _RawOrder(_Schema):
+    id: str | None = None
+    type: str | None = None
+    order_type: str | None = None
+    order_date: str | None = None
+    price_details: _PriceDetails | None = None
+    groups_2101: list[_RawGroup | None] | None = Field(default=None, alias="groups_2101")
+    groups: list[_RawGroup | None] | None = None
+    payment_methods: list[_PaymentMethod | None] | None = None
+
+
+def _cents_from_val(val: Any) -> int:
+    if val is None or isinstance(val, bool):
+        return 0
+    if isinstance(val, (Decimal, int)):
+        return money.to_cents(val)
+    cleaned = str(val).replace("$", "").replace(",", "").strip()
+    if not cleaned:
+        return 0
+    try:
         return money.to_cents(cleaned)
-    if isinstance(val, float):
-        return money.to_cents(f"{val:.2f}")
-    return 0
+    except (TypeError, ValueError):
+        return 0
 
 
-def _parse_order_date(raw_date: Any) -> date:
+def _whole_quantity(val: Decimal | int | str | None) -> int:
+    """Whole-number item quantity of at least 1 (weighted produce or 0 defaults to 1)."""
+    if val is None or isinstance(val, bool):
+        return 1
+    if isinstance(val, int):
+        return max(val, 1)
+    try:
+        dec = val if isinstance(val, Decimal) else Decimal(str(val).strip())
+    except Exception:  # noqa: BLE001
+        return 1
+    if dec >= 1 and dec == dec.to_integral_value():
+        return int(dec)
+    return 1
+
+
+def _parse_order_date(raw_date: str | None) -> date:
     if not raw_date:
         return date.today()
+    text = raw_date.strip()
     try:
-        return datetime.fromisoformat(str(raw_date).strip()).date()
+        return datetime.fromisoformat(text).date()
+    except ValueError:
+        pass
+    try:
+        return datetime.fromisoformat(text[:10]).date()
     except ValueError:
         return date.today()
 
@@ -79,66 +201,92 @@ def _parse_refund_date(status_msg: str, order_date: date, delivery_date: str | N
         return order_date
 
 
-def _extract_tenders(payment_methods: list[dict[str, Any]], total_cents: int) -> tuple[Tender, ...]:
+def _unwrap_order(data: Any, filename: str) -> _RawOrder:
+    if not isinstance(data, dict):
+        raise WalmartFileError(f"{filename} is not a JSON object")
+    raw_data = data.get("data")
+    order_dict = (
+        raw_data.get("order")
+        if isinstance(raw_data, dict) and isinstance(raw_data.get("order"), dict)
+        else data.get("order")
+        if isinstance(data.get("order"), dict)
+        else data
+    )
+    if not isinstance(order_dict, dict):
+        raise WalmartFileError(f"{filename} has no order object")
+    try:
+        return _RawOrder.model_validate(order_dict)
+    except ValidationError as exc:
+        raise WalmartFileError(f"{filename} has an unsupported order shape") from exc
+
+
+def _extract_tenders(payment_methods: list[_PaymentMethod], total_cents: int) -> tuple[Tender, ...]:
     tenders: list[Tender] = []
     for pm in payment_methods:
-        desc = pm.get("description") or ""
+        desc = pm.description or ""
         match = LAST_FOUR.search(desc)
         last4 = match.group(1) if match else None
-        dv = pm.get("displayValues")
+        dv = [v for v in (pm.display_values or []) if v is not None]
         pm_cents = (
-            _cents_from_val(dv[0])
-            if dv and len(dv) > 0
-            else (total_cents if len(payment_methods) == 1 else None)
+            _cents_from_val(dv[0]) if dv else (total_cents if len(payment_methods) == 1 else None)
         )
-        ptype = (pm.get("paymentType") or "").upper()
+        ptype = (pm.payment_type or "").upper()
         kind = "card" if (last4 or "CARD" in ptype) else "other"
         tenders.append(Tender(kind=kind, last4=last4, amount_cents=pm_cents))
     return tuple(tenders)
 
 
+def _group_message_text(group: _RawGroup) -> str:
+    parts = (group.status.message.parts if group.status and group.status.message else None) or []
+    return " ".join(part.text for part in parts if part is not None and part.text)
+
+
 def _extract_items(
-    groups: list[dict[str, Any]], tax_cents: int, order_date: date
+    groups: list[_RawGroup], tax_cents: int, order_date: date
 ) -> tuple[list[ReceiptItem], list[ReceiptItem], date]:
-    """Parse line items and refunded items across groups."""
+    """Parse line items and refunded items across order groups."""
     items: list[ReceiptItem] = []
     refunded_items: list[ReceiptItem] = []
     refund_date = order_date
     pos = 1
     r_pos = 1
 
-    for g in groups:
-        status = g.get("status") or {}
-        msg_parts = status.get("message", {}).get("parts") or []
-        msg_text = " ".join(part.get("text", "") for part in msg_parts if isinstance(part, dict))
-        is_refunded = "refund" in msg_text.lower() or status.get("statusType") == "REFUNDED"
+    for group in groups:
+        msg_text = _group_message_text(group)
+        status_type = (group.status.status_type or "") if group.status else ""
+        is_refunded = "refund" in msg_text.lower() or status_type == "REFUNDED"
 
-        delivery_dates = g.get("orderGroupDates") or []
         exp_delivery = next(
-            (d.get("value") for d in delivery_dates if d.get("name") == "expectedDeliveryDate"),
+            (
+                d.value
+                for d in (group.order_group_dates or [])
+                if d is not None and d.name == "expectedDeliveryDate" and d.value
+            ),
             None,
         )
         if is_refunded:
             refund_date = _parse_refund_date(msg_text, order_date, exp_delivery)
 
-        for it in g.get("items", []):
-            prod = it.get("productInfo") or {}
-            name = prod.get("name") or "Walmart item"
-            qty = it.get("quantity") or 1
-            price_info = it.get("priceInfo") or {}
-            line_val = price_info.get("linePrice", {}).get("value")
-            if line_val is None:
-                line_val = price_info.get("itemPrice", {}).get("value")
-            line_cents = _cents_from_val(line_val)
-
-            item = ReceiptItem(
-                position=pos,
-                description=name,
-                amount_cents=line_cents,
-                taxable=tax_cents > 0,
-                quantity=qty,
+        for raw_item in group.items or []:
+            if raw_item is None:
+                continue
+            name = (
+                (raw_item.product_info.name if raw_item.product_info else None)
+                or raw_item.name
+                or "Walmart item"
             )
-            items.append(item)
+            qty = _whole_quantity(raw_item.quantity)
+            line_cents = raw_item.price_info.line_cents() if raw_item.price_info else 0
+
+            items.append(
+                ReceiptItem(
+                    position=pos,
+                    description=name,
+                    amount_cents=line_cents,
+                    taxable=tax_cents > 0,
+                    quantity=qty,
+                )
+            )
             pos += 1
 
             if is_refunded:
@@ -165,7 +313,7 @@ def _resolve_purchase_total(
 ) -> int:
     if refund_total_cents > 0 and subtotal_cents + tax_cents > 0:
         return subtotal_cents + tax_cents
-    if grand_total_cents > 0:
+    if grand_total_cents != 0:
         return grand_total_cents
     return sum(it.amount_cents for it in items) + tax_cents
 
@@ -195,28 +343,25 @@ class WalmartVendor(BaseVendor):
 
     def parse(self, path: Path, provider_key: str) -> list[Receipt]:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal)
         except (json.JSONDecodeError, OSError) as exc:
             raise WalmartFileError(f"{path.name} is not a readable JSON file") from exc
 
-        order = data.get("data", {}).get("order") or data.get("order") or data
-        if not isinstance(order, dict):
-            raise WalmartFileError(f"{path.name} has no order object")
-
-        order_id = str(order.get("id") or path.stem).strip()
+        order = _unwrap_order(data, path.name)
+        order_id = (order.id or path.stem).strip()
         if not order_id:
             raise WalmartFileError(f"{path.name} has no order id")
 
-        order_date = _parse_order_date(order.get("orderDate"))
-        pd = order.get("priceDetails") or {}
-        grand_total_cents = _cents_from_val(pd.get("grandTotal", {}).get("value"))
-        subtotal_cents = _cents_from_val(pd.get("subTotal", {}).get("value"))
-        tax_cents = _cents_from_val(pd.get("taxTotal", {}).get("value"))
-        refund_total_cents = sum(
-            abs(_cents_from_val(r.get("value"))) for r in (pd.get("refund") or [])
-        )
+        order_date = _parse_order_date(order.order_date)
+        pd = order.price_details or _PriceDetails()
+        grand_total = pd.grand_total or pd.order_total
+        grand_total_cents = grand_total.to_cents() if grand_total is not None else 0
+        subtotal_cents = pd.sub_total.to_cents() if pd.sub_total is not None else 0
+        tax_cents = pd.tax_total.to_cents() if pd.tax_total is not None else 0
+        refund_total_cents = pd.refund_cents()
 
-        groups = order.get("groups_2101") or order.get("groups") or []
+        raw_groups = order.groups_2101 or order.groups or []
+        groups = [g for g in raw_groups if g is not None]
         items, refunded_items, refund_date = _extract_items(groups, tax_cents, order_date)
         total_cents = _resolve_purchase_total(
             subtotal_cents, tax_cents, grand_total_cents, refund_total_cents, items
@@ -224,11 +369,11 @@ class WalmartVendor(BaseVendor):
         if total_cents == 0 and not items:
             return []
 
-        pms = order.get("paymentMethods") or []
-        tenders = _extract_tenders(pms, total_cents)
+        pms = [pm for pm in (order.payment_methods or []) if pm is not None]
+        tenders = _extract_tenders(pms, abs(total_cents))
         is_order_return = (
-            order.get("type") == "RETURN"
-            or str(order.get("orderType", "")).upper() == "RETURN"
+            order.type == "RETURN"
+            or (order.order_type or "").upper() == "RETURN"
             or grand_total_cents < 0
         )
 
@@ -238,7 +383,7 @@ class WalmartVendor(BaseVendor):
             purchased_on=order_date,
             account=provider_key,
             items=tuple(items),
-            tax_cents=tax_cents,
+            tax_cents=abs(tax_cents),
             total_cents=abs(total_cents),
             tenders=tenders,
             is_refund=is_order_return,

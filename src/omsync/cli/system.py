@@ -30,7 +30,6 @@ from omsync.core.settings import Settings, load_settings
 from omsync.demo import is_demo_dir
 from omsync.demo.build import build_demo
 from omsync.demo.site import DemoSite
-from omsync.demo.vault import DemoVault
 from omsync.reconcile.auto import reconcile_after_import
 from omsync.web.app import create_app
 
@@ -103,10 +102,7 @@ def serve(
             _run_automatic_step(settings)
             uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
     except LockBusy:
-        fail(
-            "omsync serve is already running, a restore is in progress, or a vault sync is "
-            "running. Stop it first."
-        )
+        fail("omsync serve is already running or a restore is in progress. Stop it first.")
 
 
 def _serve_demo(settings: Settings) -> None:
@@ -121,14 +117,14 @@ def _serve_demo(settings: Settings) -> None:
         except (RuntimeError, ValueError) as exc:
             fail(f"the demo could not be built: {exc}")
         shutil.copytree(pristine, root / "data")
-        demo_settings = dataclasses.replace(settings, data_dir=root / "data", email=None)
+        demo_settings = dataclasses.replace(settings, data_dir=root / "data")
         if not is_demo_dir(demo_settings.data_dir):
             fail("the demo copy is not a demo directory; refusing to serve it")
         setup_logging(demo_settings.data_dir)
         site = DemoSite(pristine=pristine)
         try:
             uvicorn.run(
-                create_app(demo_settings, vault=DemoVault(), demo=site),
+                create_app(demo_settings, demo=site),
                 host=settings.host,
                 port=settings.port,
             )

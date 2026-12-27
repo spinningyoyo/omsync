@@ -32,7 +32,6 @@ class ProviderLine:
     name: str
     connector_key: str
     connector_enabled: bool
-    vault_item_id: str | None
     account_ids: tuple[int, ...]
     last_sync: RecentSync | None
 
@@ -69,7 +68,6 @@ def bank_sync_groups(session: Session) -> list[InstitutionGroup]:
                 name=provider.name,
                 connector_key=provider.connector_key,
                 connector_enabled=provider.enabled,
-                vault_item_id=provider.vault_item_id,
                 account_ids=provider.account_ids,
                 last_sync=last_runs.get(provider.key),
             )
@@ -105,13 +103,10 @@ def provider_group(
     return None
 
 
-def sync_refusal(provider: ProviderLine, *, has_vault: bool) -> str | None:
-    """Why this provider cannot be synced from the page, or None when it can. Without a vault,
-    you sign in at the bank, so no vault login is needed."""
+def sync_refusal(provider: ProviderLine) -> str | None:
+    """Why this provider cannot be synced from the page, or None when it can."""
     if not provider.connector_enabled:
         return f"{provider.key} is turned off, so it does not sync."
-    if has_vault and provider.vault_item_id is None:
-        return f"{provider.key} has no vault login. Edit it to choose one."
     if not provider.account_ids:
         return f"{provider.key} fetches no accounts yet. Edit it to choose accounts."
     return None

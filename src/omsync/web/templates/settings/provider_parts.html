@@ -1,13 +1,12 @@
-{# The Data sync parts: the lists of provider cards, one card for every provider of either kind, the
-   edit and delete dialogs of a card, and the edit form's vault search. A list is replaced whole when
-   a change is saved or undone, so the dialogs and the cards are re-rendered with it. Macros import
-   what they use, because a fragment block renders without this file's top level. #}
+{# The Data sync parts: the lists of provider cards, one card for every provider of either kind,
+   and the edit and delete dialogs of a card. A list is replaced whole when a change is saved or
+   undone, so the dialogs and the cards are re-rendered with it. Macros import what they use,
+   because a fragment block renders without this file's top level. #}
 {% from "components/button.html" import button %}
 {% from "components/dialog.html" import dialog with context %}
 {% from "components/institution_logo.html" import institution_logo with context %}
 {% from "components/pill.html" import pill with context %}
-{% from "settings/parts.html" import step_error, vault_results %}
-{% from "settings/sync_parts.html" import sync_button %}
+{% from "settings/sync_parts.html" import provider_handoff_strip, sync_button with context %}
 
 {# The top of a card: the logo and the name, and what the card holds under it. #}
 {% macro card_header(logo_key, name, title_id, subtitle="", subtitle_id="") -%}
@@ -106,16 +105,16 @@
 </form>
 {%- endmacro %}
 
-{# One provider of either kind: its logo and name, its login, its last sync, and what it holds: a
-   bank's accounts, or a receipt provider's receipts. Sync starts a sync of this provider; Edit and
-   Delete open their dialogs. They are icons, named on hover. #}
-{% macro provider_card(card) -%}
+{# One provider of either kind: its logo and name, inline sync state when active, its last sync,
+   and what it holds: a bank's accounts, or a receipt provider's receipts. #}
+{% macro provider_card(card, handoff=none) -%}
 {%- set bank = card.kind.value == "bank" %}
+{%- set waiting = handoff is not none and handoff.state == "waiting" %}
 <article id="provider-{{ card.key }}" role="listitem" class="{{ CARD }}" aria-labelledby="provider-{{ card.key }}-title">
   <header class="flex items-start gap-2">
     {{ card_header(card.logo_key, card.name, "provider-" ~ card.key ~ "-title") }}
     <div class="flex shrink-0 items-center">
-      {{ sync_button(card.key, card.sync_busy, card.name) }}
+      {{ sync_button(card.key, card.name, disabled=waiting) }}
       {% call dialog(id="edit-provider-" ~ card.key, title="Edit " ~ card.name, trigger="Edit", trigger_size="sm", trigger_icon="pencil", trigger_aria="Edit " ~ card.name, width="md") %}
         {{ provider_edit(card) }}
       {% endcall %}
@@ -124,11 +123,12 @@
       {% endcall %}
     </div>
   </header>
+  {%- if handoff is not none %}
+  {{ provider_handoff_strip(card, handoff) }}
+  {%- endif %}
   <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-    {%- if card.uses_vault %}
-    <dt class="text-secondary">{{ "Vault login" if has_vault else "Sign-in" }}</dt>
-    <dd class="min-w-0 break-words text-primary">{{ card.login }}</dd>
-    {%- endif %}
+    <dt class="text-secondary">Sync via</dt>
+    <dd class="min-w-0 break-words text-primary">{{ "Chrome extension" if card.sync_mode == "extension" else "Manual folder" }}</dd>
     <dt class="text-secondary">Last sync</dt>
     <dd class="min-w-0 break-words text-primary">
       {%- if card.sync %}{{ card.sync.status }}, {{ card.sync.when }}, {{ card.sync.files }}
@@ -155,31 +155,9 @@
 </article>
 {%- endmacro %}
 
-{# The edit dialog's body, for either kind. The vault login is searched beside the form, because the
-   search results hold radios that belong to the form by their form attribute. A bank also lists
-   the accounts it fetches. A locked vault shows a button that opens the vault panel, and the search
-   runs again once it is unlocked. #}
+{# The edit dialog's body, for either kind. A bank also lists the accounts it fetches. #}
 {% macro provider_edit(card) -%}
 <div id="provider-edit-{{ card.key }}" class="flex flex-col gap-4">
-  {%- if card.uses_vault %}
-  <div class="flex flex-col gap-3">
-    {%- if has_vault %}
-    {#- The name needs a vault search, so it is asked for only when the dialog opens, and again
-        when the vault is unlocked while it is open. #}
-    <p class="text-sm text-primary">Vault login: <span class="text-secondary"
-      {%- if card.login_picked %} hx-get="/settings/sync/{{ card.key }}/edit/login" hx-trigger="intersect once, vault-unlocked[this.closest('dialog').open] from:body" hx-swap="innerHTML"{% endif %}>{{ card.login }}</span></p>
-    <label class="form-field">
-      <span class="form-field__label">Search logins to use another</span>
-      <input type="search" name="q" autocomplete="off" class="form-field__input" aria-controls="provider-vault-results-{{ card.key }}" hx-get="/settings/sync/{{ card.key }}/edit/logins" hx-trigger="input changed delay:300ms, search, vault-unlocked from:body" hx-target="#provider-vault-results-{{ card.key }}">
-    </label>
-    <div id="provider-vault-results-{{ card.key }}" aria-live="polite" class="flex flex-col gap-2">
-      {{ vault_results(card.locked, none, "", form_id="provider-edit-form-" ~ card.key, choice_required=false) }}
-    </div>
-    {%- else %}
-    <p class="text-sm text-primary">Sign-in: <span class="text-secondary">{{ card.login }}</span></p>
-    {%- endif %}
-  </div>
-  {%- endif %}
   <form id="provider-edit-form-{{ card.key }}" class="flex flex-col gap-4" hx-post="/settings/sync/{{ card.key }}/edit" hx-target="#provider-edit-status-{{ card.key }}" hx-swap="innerHTML">
     <input type="hidden" name="idempotency_key" value="{{ card.edit_key }}">
     <label class="form-field">

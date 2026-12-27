@@ -1,21 +1,18 @@
-"""Sync providers of every kind: a bank's statements or a receipt vendor's receipts.
+"""Sync one provider of either kind: a bank's statements or a receipt vendor's receipts.
 
-sync_one syncs one provider, and sync_all the enabled banks first, then every receipt provider.
-Each holds the one sync lock for its whole length, so a sync started elsewhere waits for none of it
-and is refused. Each provider sync writes one SyncRun, and every failure becomes the run's status
-and a message that is safe to show.
+sync_one holds the one sync lock for its whole length, so a sync started elsewhere waits for none
+of it and is refused. Each provider sync writes one SyncRun, and every failure becomes the run's
+status and a message that is safe to show.
 
-A receipt sync downloads with the vendor's connector, then reads every receipt file in the
-provider's folder into the receipt table. A provider whose connector is gone only reads the files.
-A file that cannot be read fails the run: the receipts that were saved stay, and the message says
-how many files were not. A receipt that another provider already holds stays with it, and the
-message says so: the run still succeeded.
+A receipt sync reads every receipt file in the provider's folder into the receipt table (when run
+via a folder sync). A file that cannot be read fails the run: the receipts that were saved stay,
+and the message says how many files were not. A receipt that another provider already holds stays
+with it, and the message says so: the run still succeeded.
 """
 
 import logging
 from collections import Counter
-from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from sqlalchemy import func, select
@@ -23,9 +20,8 @@ from sqlalchemy.orm import Session
 
 from omsync.core.locks import SYNC_LOCK_NAME
 from omsync.core.settings import Settings
-from omsync.core.vault import Vault, VaultError
-from omsync.ingest.connectors.base import ConnectorError, DateRange, Prompt
-from omsync.ingest.connectors.config import enabled_provider_keys
+from omsync.ingest.connectors.base import ConnectorError, DateRange, Prompt, SyncMode
+from omsync.ingest.connectors.registry import find_connector as find_bank_connector
 from omsync.ingest.institutions import provider_group, sync_refusal
 from omsync.ingest.runs import failure_of, finish_run, start_run, sync_lock
 from omsync.ingest.sync import SyncResult, bank_sync
@@ -35,7 +31,6 @@ from omsync.receipts.profiles import (
     VendorProfile,
     get_vendor_profile,
     latest_receipt_date,
-    list_vendor_profiles,
     to_profile,
 )
 from omsync.receipts.store import held_receipts, read_provider_files
@@ -46,68 +41,49 @@ logger = logging.getLogger(__name__)
 LOOKBACK = timedelta(days=14)
 FIRST_FETCH = timedelta(days=90)
 
-ALL = "*"
-
-
-@dataclass(frozen=True)
-class ProviderSync:
-    """What sync_all did for one provider. A provider that could not run at all, such as one with
-    no accounts, writes no SyncRun, so its error is set instead of result."""
-
-    provider_key: str
-    result: SyncResult | None
-    error: str | None
-
-
-ProgressCallback = Callable[[str, ProviderSync | None], None]
-"""Called as sync_all reaches each provider: (key, None) when its sync starts, then (key, outcome)
-when it ends, with the outcome sync_all records for it."""
-
 
 @dataclass(frozen=True)
 class SyncPlan:
-    """What a sync of one scope runs. refusal is why it cannot start, or None. needs_vault says
-    whether the vault must be unlocked first."""
+    """What a sync of one provider runs. refusal is why it cannot start, or None. extension_keys
+    lists providers whose transport is the Chrome extension rather than a drop-folder sync."""
 
     bank_keys: list[str]
     receipt_keys: list[str]
     refusal: str | None
-    needs_vault: bool
+    extension_keys: list[str] = field(default_factory=list)
 
 
-def receipt_provider_keys(session: Session) -> list[str]:
-    """The keys of the receipt providers, by name: the order sync_all runs them in. A receipt
-    provider cannot be turned off."""
-    return [profile.key for profile in list_vendor_profiles(session)]
+def _is_extension_bank(connector_key: str | None) -> bool:
+    connector = find_bank_connector(connector_key)
+    return (
+        connector is not None
+        and getattr(connector, "sync_mode", SyncMode.folder) is SyncMode.extension
+    )
 
 
-def plan_sync(session: Session, scope: str, *, has_vault: bool) -> SyncPlan:
-    """The providers a sync of scope runs: ALL, or one provider's key. Raises LookupError when
-    the scope names no provider."""
-    if scope == ALL:
-        banks = enabled_provider_keys(session)
-        receipts = receipt_provider_keys(session)
-        if not banks and not receipts:
-            return SyncPlan([], [], "Nothing is turned on to sync.", False)
-        logins = any(
-            _signs_in(profile)
-            for profile in list_vendor_profiles(session)
-            if profile.key in receipts
-        )
-        return SyncPlan(banks, receipts, None, has_vault and (bool(banks) or logins))
-    profile = get_vendor_profile(session, scope)
+def _is_extension_receipt(vendor_key: str | None) -> bool:
+    connector = find_connector(vendor_key)
+    return (
+        connector is not None
+        and getattr(connector, "sync_mode", SyncMode.extension) is SyncMode.extension
+    )
+
+
+def plan_sync(session: Session, provider_key: str) -> SyncPlan:
+    """How a sync of one provider runs. Raises LookupError when the key names no provider."""
+    profile = get_vendor_profile(session, provider_key)
     if profile is not None:
-        return SyncPlan([], [scope], None, has_vault and _signs_in(profile))
-    found = provider_group(session, scope)
+        if _is_extension_receipt(profile.vendor_key):
+            return SyncPlan([], [], None, extension_keys=[provider_key])
+        return SyncPlan([], [provider_key], None)
+    found = provider_group(session, provider_key)
     if found is None:
-        raise LookupError(scope)
-    return SyncPlan([scope], [], sync_refusal(found[1], has_vault=has_vault), has_vault)
-
-
-def _signs_in(profile: VendorProfile) -> bool:
-    """True when a sync of this receipt provider signs in with its vault login. A provider whose
-    connector is gone only reads its files."""
-    return profile.vault_item_id is not None and find_connector(profile.vendor_key) is not None
+        raise LookupError(provider_key)
+    provider = found[1]
+    refusal = sync_refusal(provider)
+    if _is_extension_bank(provider.connector_key):
+        return SyncPlan([], [], refusal, extension_keys=[provider_key])
+    return SyncPlan([provider_key], [], refusal)
 
 
 def sync_one(
@@ -115,7 +91,6 @@ def sync_one(
     settings: Settings,
     *,
     provider_key: str,
-    vault: Vault | None,
     prompt: Prompt,
     period: DateRange | None = None,
 ) -> SyncResult:
@@ -126,57 +101,7 @@ def sync_one(
     not raise: it sets the result's status.
     """
     with sync_lock(settings.data_dir / SYNC_LOCK_NAME):
-        return _sync(session, settings, provider_key, vault=vault, prompt=prompt, period=period)
-
-
-def sync_all(
-    session: Session,
-    settings: Settings,
-    *,
-    vault: Vault | None,
-    prompt: Prompt,
-    period: DateRange | None = None,
-    on_progress: ProgressCallback | None = None,
-) -> list[ProviderSync]:
-    """Sync every enabled bank, in institution key then provider key order, then every receipt
-    provider by name, one after another. Each runs for the given period, or its own default.
-
-    A provider that fails, or cannot run, does not stop the others. Cancelling through the prompt
-    does: no provider starts after it, so only the providers that started have an entry in the
-    list. Raises SyncBusy, before anything is fetched, if another sync holds the lock.
-    """
-    outcomes: list[ProviderSync] = []
-    with sync_lock(settings.data_dir / SYNC_LOCK_NAME):
-        for key in [*enabled_provider_keys(session), *receipt_provider_keys(session)]:
-            if prompt.cancelled():
-                break
-            if on_progress is not None:
-                on_progress(key, None)
-            outcome = _guarded(session, settings, key, vault=vault, prompt=prompt, period=period)
-            outcomes.append(outcome)
-            if on_progress is not None:
-                on_progress(key, outcome)
-    return outcomes
-
-
-def _guarded(
-    session: Session,
-    settings: Settings,
-    key: str,
-    *,
-    vault: Vault | None,
-    prompt: Prompt,
-    period: DateRange | None,
-) -> ProviderSync:
-    try:
-        result = _sync(session, settings, key, vault=vault, prompt=prompt, period=period)
-    except ConnectorError as exc:
-        return ProviderSync(key, None, str(exc))
-    except Exception as exc:  # one provider's crash must not stop the rest
-        session.rollback()
-        logger.exception("Sync of provider %s failed unexpectedly", key)
-        return ProviderSync(key, None, f"unexpected error ({type(exc).__name__})")
-    return ProviderSync(key, result, None)
+        return _sync(session, settings, provider_key, prompt=prompt, period=period)
 
 
 def _sync(
@@ -184,7 +109,6 @@ def _sync(
     settings: Settings,
     provider_key: str,
     *,
-    vault: Vault | None,
     prompt: Prompt,
     period: DateRange | None,
 ) -> SyncResult:
@@ -197,14 +121,11 @@ def _sync(
             session,
             settings,
             provider_key=provider_key,
-            vault=vault,
             prompt=prompt,
             period=period,
         )
     run = start_run(session, provider.id)
-    return _receipt_run(
-        session, settings, run, provider, to_profile(provider), vault, prompt, period
-    )
+    return _receipt_run(session, settings, run, provider, to_profile(provider), prompt, period)
 
 
 def _receipt_run(
@@ -213,19 +134,18 @@ def _receipt_run(
     run: SyncRun,
     provider: Provider,
     profile: VendorProfile,
-    vault: Vault | None,
     prompt: Prompt,
     period: DateRange | None,
 ) -> SyncResult:
     window = period or _default_period(session, profile, date.today())
     try:
         changed, unreadable, held = _fetch_and_save(
-            session, settings, provider, profile, window, vault, prompt
+            session, settings, provider, profile, window, prompt
         )
     except Exception as exc:  # a connector must never crash the caller; its error is the status
         session.rollback()
         status, message = failure_of(exc)
-        if not isinstance(exc, ConnectorError | VaultError):
+        if not isinstance(exc, ConnectorError):
             logger.exception("Receipt sync of %s failed unexpectedly", profile.key)
         return _finished(session, run, status, 0, message, window)
     except BaseException:
@@ -294,7 +214,6 @@ def _fetch_and_save(
     provider: Provider,
     profile: VendorProfile,
     window: DateRange,
-    vault: Vault | None,
     prompt: Prompt,
 ) -> tuple[int, int, Counter[int]]:
     """Download when the vendor has a connector, then read every receipt file of the provider.
@@ -309,8 +228,6 @@ def _fetch_and_save(
             held=held_receipts(session, provider.id),
             start=window.start,
             end=window.end,
-            vault=vault,
-            vault_item_id=profile.vault_item_id,
         )
     read = read_provider_files(
         session,

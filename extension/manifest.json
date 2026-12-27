@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "omsync",
+  "version": "0.1.0",
+  "description": "Human-driven bank statement and receipt sync for your local omsync app.",
+  "permissions": ["storage", "tabs", "scripting", "alarms", "cookies", "debugger"],
+  "host_permissions": [
+    "https://secure.bankofamerica.com/*",
+    "https://digital.calcoastcu.org/*",
+    "https://*.chase.com/*",
+    "https://online.citi.com/*",
+    "https://*.fidelityrewards.com/*",
+    "https://*.wealthfront.com/*",
+    "https://*.costco.com/*",
+    "https://*.amazon.com/*",
+    "https://*.ebay.com/*",
+    "https://*.walmart.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "omsync",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  }
+}

@@ -8,13 +8,13 @@ rather than registering one for the whole process.
 
 from pathlib import Path
 
-from omsync.core.vault import Vault
 from omsync.ingest.connectors.base import (
     Connector,
     ConnectorAccount,
     ConnectorError,
     DateRange,
     Prompt,
+    SyncMode,
 )
 
 _CONNECTORS: dict[str, Connector] = {}
@@ -60,16 +60,15 @@ class DropFolder:
     key = "drop_folder"
     label = "Drop folder: files you add by hand"
     last4_is_statement_id = False
+    sync_mode = SyncMode.folder
+    fallback_sign_in_url = ""
 
     def fetch(
         self,
         accounts: list[ConnectorAccount],
         period: DateRange,
-        vault: Vault | None,
         prompt: Prompt,
         dest: Path,
-        *,
-        vault_item_id: str | None,
     ) -> list[Path]:
         return []
 
@@ -78,6 +77,7 @@ class DropFolder:
 # register() exists, so the bank modules can import it without a cycle.
 from omsync.ingest.connectors.banks import (  # noqa: E402, F401
     boa,
+    calcoast,
     chase,
     citi,
     fidelity,

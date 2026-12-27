@@ -58,17 +58,51 @@ from omsync.receipts.vendor import BaseVendor
 
 VENDOR_KEY = "costco"
 FOLDER = "COSTCO"  # under the data directory's receipts folder
-CHARGE_WINDOW_DAYS = 5  # the earlier matcher looked up to five days after the purchase
+CHARGE_WINDOW_DAYS = 5  # warehouse charges post within five days of purchase
+ONLINE_CHARGE_WINDOW_DAYS = 14  # Costco.com charges post when shipped
+ONLINE_PREFIX = "online-"
 
 TAXABLE_FLAGS = frozenset({"A", "B", "C", "D", "Y", "T"})
 NON_CARD_TENDERS = (
     "SHOP CARD",
+    "STORED VALUE CARD",
+    "WALLET SHOP CARD",
     "CASH",
     "2% REBATE",
     "CITI REBATE",
     "CITI REWARD",
     "REWARD CERTIFICATE",
     "EXECUTIVE REBATE",
+    "GIFT OF MEMBERSHIP",
+)
+ONLINE_CARD_TENDERS = (
+    "VISA",
+    "MASTERCARD",
+    "MASTER CARD",
+    "AMERICAN EXPRESS",
+    "AMEX",
+    "DISCOVER",
+    "DEBIT",
+)
+IGNORED_ONLINE_PAYMENTS = ("COUPON", "PROMO", "DISCOUNT")
+ONLINE_APPLIED_FIELDS = (
+    "shopCardAppliedAmount",
+    "walletShopCardAppliedAmount",
+    "giftOfMembershipAppliedAmount",
+)
+ONLINE_FEE_FIELDS = (
+    ("shippingAndHandling", "Shipping & Handling"),
+    ("grocerySurcharge", "Grocery Surcharge"),
+    ("frozenSurchargeFee", "Frozen Delivery Fee"),
+    ("retailDeliveryFee", "Retail Delivery Fee"),
+    ("nonMemberSurchargeAmount", "Non-Member Surcharge"),
+)
+ONLINE_TAX_FIELDS = (
+    "uSTaxTotal1",
+    "foreignTaxTotal1",
+    "foreignTaxTotal2",
+    "foreignTaxTotal3",
+    "foreignTaxTotal4",
 )
 TENDER_AMOUNT_KEYS = ("amountTender", "amount", "tenderAmount", "paymentAmount")
 _SLASH_LINK = re.compile(r"^/\s*(\d+)")
@@ -110,6 +144,9 @@ class CostcoVendor(BaseVendor):
 
     def parse(self, path: Path, provider_key: str) -> list[Receipt]:
         data = load_receipt_file(path)
+        if _is_online_order(data):
+            receipt = parse_online_order(data, path.name, account=provider_key)
+            return [] if receipt is None else [receipt]
         if _cents(data.get("total"), "total") == 0:
             return []
         # <provider folder>/<year>/<barcode>.json: the price adjustments look at the same provider.
@@ -127,7 +164,11 @@ class CostcoVendor(BaseVendor):
         if not cards:
             return _insufficient("paid without a card")
 
-        window_end = receipt.purchased_on + timedelta(days=CHARGE_WINDOW_DAYS)
+        if receipt.receipt_id.startswith(ONLINE_PREFIX) or receipt.ship_dates:
+            latest = max((receipt.purchased_on, *receipt.ship_dates))
+            window_end = latest + timedelta(days=ONLINE_CHARGE_WINDOW_DAYS)
+        else:
+            window_end = receipt.purchased_on + timedelta(days=CHARGE_WINDOW_DAYS)
         charges: list[Charge] = []
         for index, tender in cards:
             if tender.amount_cents is None:
@@ -151,6 +192,18 @@ class CostcoVendor(BaseVendor):
         if len(charges) == 1:
             charges = [replace(charges[0], offsets=_offsets(receipt))]
         return ChargeResult("observed", tuple(charges))
+
+    def receipt_url(self, receipt_id: str) -> str | None:
+        if receipt_id.startswith(ONLINE_PREFIX):
+            order_number = receipt_id.removeprefix(ONLINE_PREFIX)
+            return f"https://www.costco.com/OrderDetailPrintView?orderId={order_number}"
+        return None
+
+    def receipt_label(self, receipt_id: str) -> str:
+        if receipt_id.startswith(ONLINE_PREFIX):
+            order_number = receipt_id.removeprefix(ONLINE_PREFIX)
+            return f"Costco.com order {order_number}"
+        return f"Costco receipt {receipt_id}"
 
 
 def _offsets(receipt: Receipt) -> tuple[Offset, ...]:
@@ -389,6 +442,242 @@ def _folder_state(root: Path) -> tuple[tuple[str, int], ...]:
     )
 
 
+def _is_online_order(data: Mapping[str, Any]) -> bool:
+    return bool(data.get("orderNumber")) and not data.get("transactionBarcode")
+
+
+def parse_online_order(
+    data: dict[str, Any],
+    name: str = "order",
+    *,
+    account: str,
+) -> Receipt | None:
+    """Build a Receipt from a Costco.com getOrderDetails object, or None for cancelled/$0 orders."""
+    order_number = _text(data.get("orderNumber"))
+    if not order_number:
+        raise CostcoParseError(f"{name} has no orderNumber")
+    if _text(data.get("status")).upper() == "CANCELLED":
+        return None
+    card_due = _cents(data.get("orderTotal") or 0, "orderTotal")
+    applied = sum(_cents(data.get(field) or 0, field) for field in ONLINE_APPLIED_FIELDS)
+    if card_due == 0 and applied == 0:
+        return None
+    is_refund = card_due < 0
+    total = card_due - abs(applied) if is_refund else card_due + abs(applied)
+    purchased_on = _online_order_date(data, name)
+    tax = sum(_cents(data.get(field) or 0, field) for field in ONLINE_TAX_FIELDS)
+    if is_refund:
+        tax = abs(tax)
+    items, ship_dates = _online_items_and_ships(data, tax)
+    if sum(item.amount_cents for item in items) + tax != abs(total):
+        raise CostcoParseError(f"{name} items and tax do not match the order total")
+    return make_receipt(
+        vendor_key=VENDOR_KEY,
+        receipt_id=f"{ONLINE_PREFIX}{order_number}",
+        purchased_on=purchased_on,
+        account=account,
+        items=items,
+        tax_cents=tax,
+        total_cents=total,
+        tenders=_online_tenders(data, name),
+        is_refund=is_refund,
+        ship_dates=ship_dates,
+    )
+
+
+def _online_order_date(data: Mapping[str, Any], name: str) -> date:
+    raw = _text(data.get("orderPlacedDate") or data.get("orderedDate"))
+    if len(raw) >= 10:
+        return _timestamp(raw[:10], "%Y-%m-%d", f"{name} orderPlacedDate").date()
+    raise CostcoParseError(f"{name} has no orderPlacedDate")
+
+
+def _online_items_and_ships(
+    data: Mapping[str, Any], tax_cents: int
+) -> tuple[tuple[ReceiptItem, ...], tuple[date, ...]]:
+    merch: list[_Line] = []
+    fee_lines: list[_Line] = []
+    ship_days: set[date] = set()
+    position = 1
+
+    for raw in _online_raw_items(data):
+        ship_days.update(_item_ship_dates(raw))
+        if _is_cancelled_online_item(raw):
+            continue
+        amount = _online_item_cents(raw, position)
+        if amount == 0:
+            continue
+        line = _Line(
+            position=position,
+            description=_text(raw.get("itemDescription")) or "Costco.com item",
+            amount_cents=amount,
+            taxable=tax_cents > 0 and not bool(raw.get("isFeeItem")),
+            flagged=True,
+            quantity=_quantity(raw.get("quantity")),
+            item_number=_text(raw.get("itemNumber")),
+            links_to=None,
+            adjustment=False,
+            code=None,
+        )
+        (fee_lines if raw.get("isFeeItem") else merch).append(line)
+        position += 1
+
+    discount = abs(_cents(data.get("discountAmount") or 0, "discountAmount"))
+    if discount > 0 and merch:
+        merch.append(
+            _Line(
+                position=position,
+                description="Discount",
+                amount_cents=-discount,
+                taxable=False,
+                flagged=False,
+                quantity=1,
+                item_number="",
+                links_to=None,
+                adjustment=True,
+                code=None,
+            )
+        )
+        position += 1
+        _share_credits(merch)
+
+    for field, label in ONLINE_FEE_FIELDS:
+        fee_cents = _cents(data.get(field) or 0, field)
+        if fee_cents > 0 and not _already_has_fee(fee_lines, label, fee_cents):
+            fee_lines.append(
+                _Line(
+                    position=position,
+                    description=label,
+                    amount_cents=fee_cents,
+                    taxable=False,
+                    flagged=False,
+                    quantity=1,
+                    item_number="",
+                    links_to=None,
+                    adjustment=False,
+                    code=None,
+                )
+            )
+            position += 1
+
+    all_lines = [*merch, *fee_lines]
+
+    items = tuple(
+        ReceiptItem(
+            position=idx,
+            description=line.description,
+            amount_cents=line.amount_cents,
+            taxable=line.taxable,
+            quantity=line.quantity,
+            code=line.code,
+        )
+        for idx, line in enumerate(all_lines, start=1)
+    )
+    return items, tuple(sorted(ship_days))
+
+
+def _online_raw_items(data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    rows = [
+        raw
+        for dest in _list(data.get("shipToAddress"), "shipToAddress")
+        if isinstance(dest, dict)
+        for raw in _list(dest.get("orderLineItems"), "orderLineItems")
+        if isinstance(raw, dict)
+    ]
+    if rows:
+        return rows
+    return [
+        raw for raw in _list(data.get("orderLineItems"), "orderLineItems") if isinstance(raw, dict)
+    ]
+
+
+def _is_cancelled_online_item(raw: Mapping[str, Any]) -> bool:
+    if _text(raw.get("orderStatus")).upper() == "CANCELLED":
+        return True
+    ordered = _quantity(raw.get("quantity"))
+    status = raw.get("itemStatus")
+    if not isinstance(status, Mapping):
+        return False
+    cancelled_entries = status.get("cancelled")
+    if not isinstance(cancelled_entries, list) or not cancelled_entries:
+        return False
+    cancelled_qty = sum(
+        int(entry.get("quantity") or 0) for entry in cancelled_entries if isinstance(entry, Mapping)
+    )
+    return cancelled_qty >= ordered
+
+
+def _online_item_cents(raw: Mapping[str, Any], position: int) -> int:
+    total = raw.get("merchandiseTotalAmount")
+    if total is not None and total != "":
+        return _cents(total, f"item {position} merchandiseTotalAmount")
+    price = raw.get("price")
+    if price is not None and price != "":
+        return _cents(price, f"item {position} price") * _quantity(raw.get("quantity"))
+    return 0
+
+
+def _already_has_fee(fee_lines: list[_Line], label: str, amount_cents: int) -> bool:
+    return any(
+        line.amount_cents == amount_cents and label.lower() in line.description.lower()
+        for line in fee_lines
+    )
+
+
+def _item_ship_dates(raw: Mapping[str, Any]) -> list[date]:
+    found: list[date] = []
+    for shipment in _list(raw.get("shipment"), "shipment"):
+        if isinstance(shipment, Mapping):
+            day = _try_iso_date(shipment.get("shippedDate"))
+            if day is not None:
+                found.append(day)
+    status = raw.get("itemStatus")
+    if isinstance(status, Mapping):
+        for entry in _list(status.get("shipped"), "shipped"):
+            if isinstance(entry, Mapping):
+                day = _try_iso_date(entry.get("transactionDate"))
+                if day is not None:
+                    found.append(day)
+    return found
+
+
+def _try_iso_date(value: Any) -> date | None:
+    text = _text(value)
+    if len(text) < 10 or text.startswith("0001-01-01"):
+        return None
+    try:
+        return datetime.strptime(text[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _online_tenders(data: Mapping[str, Any], name: str = "order") -> tuple[Tender, ...]:
+    tenders: list[Tender] = []
+    for raw in _list(data.get("orderPayment"), "orderPayment"):
+        if not isinstance(raw, Mapping):
+            continue
+        ptype = _text(raw.get("paymentType")).upper()
+        if any(word in ptype for word in IGNORED_ONLINE_PAYMENTS):
+            continue
+        amount = raw.get("totalCharged")
+        cents = _cents(amount, "orderPayment totalCharged") if amount not in (None, "") else None
+        if cents == 0:
+            continue
+        if _is_non_card(ptype) or bool(raw.get("isGOMPayment")):
+            tenders.append(Tender(kind=ptype or "OTHER", last4=None, amount_cents=cents))
+        elif _is_online_card(ptype):
+            tenders.append(
+                Tender(kind="card", last4=last_four(raw.get("cardNumber")), amount_cents=cents)
+            )
+        else:
+            raise CostcoParseError(f"{name} has an unknown paymentType")
+    return tuple(tenders)
+
+
+def _is_online_card(ptype: str) -> bool:
+    return any(network in ptype for network in ONLINE_CARD_TENDERS)
+
+
 @functools.lru_cache(maxsize=4)
 def _product_lines(
     root: Path, state: tuple[tuple[str, int], ...]
@@ -400,6 +689,8 @@ def _product_lines(
         path = Path(path_text)
         try:
             data = load_receipt_file(path)
+            if _is_online_order(data):
+                continue
             day = receipt_date(data, path.name)
             rows = _list(data.get("itemArray"), "itemArray")
         except CostcoParseError:

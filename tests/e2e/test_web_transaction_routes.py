@@ -1,7 +1,7 @@
 """Route tests for the transactions register: the page, cell edits, the split editor, and undo.
 
-The app runs on a temporary data directory with a fake vault. Rows are synthetic and seeded
-directly, so no test touches the real data directory.
+The app runs on a temporary data directory. Rows are synthetic and seeded directly, so no test
+touches the real data directory.
 """
 
 import re

@@ -18,10 +18,8 @@ dependencies = [
     "sqlalchemy>=2.0",
     "alembic",
     "typer",
-    "keyring",
     "python-multipart",
     "ofxparse>=0.21",
-    "selenium>=4.20",
     "openpyxl>=3.1.5",
     "omsync-nursery>=0.3,<0.4",
     "pyobjc-framework-localauthentication>=13.0 ; sys_platform == 'darwin'",
@@ -114,11 +112,8 @@ max-complexity = 10  # ruff's default; split a function that grows past it, do n
 # The bank and receipt connectors name form fields ("password_id") and tokens, not secrets (S105).
 "src/omsync/ingest/connectors/banks/*.py" = ["S105"]
 "src/omsync/receipts/connectors/*.py" = ["S105"]
-# The Bitwarden CLI runs with a fixed argument list and no shell (S603); `input` is the stdin
-# argument of subprocess.run (A002); the entry names and the env variable are not secrets (S105).
-"src/omsync/core/bitwarden.py" = ["S105", "S603", "A002"]
 "src/omsync/core/owner.py" = ["N817"]  # LA is Apple's own name for the LocalAuthentication framework
-"src/omsync/ingest/connectors/browser.py" = ["S603", "N812"]  # Chrome with fixed arguments; EC is selenium's own alias
+"src/omsync/ingest/connectors/browser.py" = ["S603"]  # Chrome with fixed arguments
 "src/omsync/reconcile/rules/base.py" = ["A002"]  # `credits` is the domain word, not site.credits (A001 in transfers.py)
 "src/omsync/core/logs.py" = ["N802"]  # overrides logging.Formatter.formatException
 # Markup wraps text this module escaped or built itself, so it is safe (S704).

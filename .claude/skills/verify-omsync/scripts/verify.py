@@ -32,13 +32,10 @@ import sys
 import tempfile
 import time
 import urllib.request
-from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-MASTER_PASSWORD = "verify-master"  # noqa: S105 - the stand-in vault's, not a real secret
-VAULT_EMAIL = "verify@example.test"
 READY_TIMEOUT = 240
 SYNC_OFF = "Sync is off in verification runs: a sync signs in to real banks and stores."
 
@@ -168,7 +165,6 @@ def drive(run: Path, script: Path, theme: str) -> None:
                     "base": base,
                     "shot": shot,
                     "settle": settle,
-                    "MASTER_PASSWORD": MASTER_PASSWORD,
                     "__name__": "__drive__",
                 },
             )
@@ -196,45 +192,9 @@ def _serve(run: Path, port: int) -> None:
     import uvicorn
 
     from omsync.core.settings import Settings
-    from omsync.core.vault import LoginCredentials, LoginSummary, Vault, VaultError, VaultLocked
     from omsync.demo.build import build_demo
     from omsync.web.app import create_app
     from omsync.web.sync_runner import SyncRefused
-
-    logins = [
-        LoginSummary("verify-chase", "Chase (verify)", "owner@example.test"),
-        LoginSummary("verify-amazon", "Amazon (verify)", "owner@example.test"),
-        LoginSummary("verify-costco", "Costco (verify)", "owner@example.test"),
-        LoginSummary("verify-boa", "Bank of America (verify)", "owner@example.test"),
-    ]
-
-    @dataclass
-    class StandInVault(Vault):
-        """Bitwarden's stand-in: one master password, four logins, no outside calls."""
-
-        unlocked: bool = False
-
-        @property
-        def idle_minutes(self) -> int:
-            return 15
-
-        def unlock(self, password: str) -> None:
-            if password != MASTER_PASSWORD:
-                raise VaultError("Incorrect master password")
-            self.unlocked = True
-
-        def is_unlocked(self) -> bool:
-            return self.unlocked
-
-        def lock(self) -> None:
-            self.unlocked = False
-
-        def find_logins(self, search: str) -> list[LoginSummary]:
-            self.verify()
-            return [x for x in logins if search.lower() in x.name.lower()]
-
-        def get_login(self, item_id: str) -> LoginCredentials:
-            raise VaultLocked(SYNC_OFF)
 
     class OwnerPasses:
         def confirm(self, reason: str) -> bool:
@@ -242,11 +202,8 @@ def _serve(run: Path, port: int) -> None:
 
     data = run / "data"
     build_demo(data, today=date.today())
-    settings = Settings(
-        data_dir=data, host="127.0.0.1", port=port, email=VAULT_EMAIL, vault="bitwarden"
-    )
-    app = create_app(settings, vault=StandInVault(), owner_check=OwnerPasses())
-    app.state.vault_opener = lambda _settings: StandInVault()
+    settings = Settings(data_dir=data, host="127.0.0.1", port=port)
+    app = create_app(settings, owner_check=OwnerPasses())
 
     def refuse(*_args: object, **_kwargs: object) -> None:
         raise SyncRefused(SYNC_OFF)

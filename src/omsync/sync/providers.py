@@ -44,7 +44,6 @@ from omsync.ingest.providers import (
     ProviderSetupError,
     account_number,
     provider_setup,
-    vault_item_id,
 )
 from omsync.ledger.models import Institution, Provider, ProviderAccount, ProviderKind, SyncRun
 from omsync.receipts import connectors as receipt_connectors
@@ -59,7 +58,6 @@ def create_provider(
     provider_key: str,
     provider_name: str,
     connector_key: str,
-    vault_item_id: str | None,
     idempotency_key: str,
     kind: ProviderKind = ProviderKind.bank,
     institution_key: str | None = None,
@@ -103,7 +101,6 @@ def create_provider(
                 "name": provider_name.strip(),
                 "institution_id": institution_id,
                 "connector_key": connector_key,
-                "vault_item_id": vault_item_id,
                 "settings": {},
                 "enabled": True,
             },
@@ -121,14 +118,12 @@ def update_provider(
     settings: Settings,
     *,
     provider_key: str,
-    vault_item_id: str | None,
     idempotency_key: str,
     name: str | None = None,
     account_ids: Iterable[int] | None = None,
 ) -> Batch | None:
-    """Set a provider's vault login, and its name when given, as one batch. For a bank provider,
-    account_ids, when given, replaces the accounts it fetches. Returns None when nothing would
-    change.
+    """Set a provider's name when given, and for a bank provider replace the accounts it fetches,
+    as one batch. Returns None when nothing would change.
 
     Raises ProviderError, and writes nothing, when the provider is unknown, the name is empty, an
     account is not eligible (see account_link_changes), a receipt provider is given accounts, or a
@@ -142,7 +137,7 @@ def update_provider(
         provider = _provider(session, provider_key)
         if name is not None and not name.strip():
             raise ProviderError("the provider needs a name")
-        changes = _provider_change(session, provider, vault_item_id, name)
+        changes = _provider_change(session, provider, name)
         if wanted is not None:
             if provider.kind is not ProviderKind.bank and wanted:
                 raise ProviderError("a receipt provider fetches no accounts")
@@ -236,22 +231,16 @@ def add_bank_provider(
     name: str,
     provider: str,
     connector: str,
-    vault_login: str | None,
-    has_vault: bool,
     idempotency_key: str,
 ) -> Batch:
-    """Add a bank provider with its vault login, creating the institution first when it is new, as
-    one batch. Without a vault there is no login, because you sign in at the bank. A double submit
-    returns the batch the first one made."""
+    """Add a bank provider, creating the institution first when it is new, as one batch.
+    A double submit returns the batch the first one made."""
     replay = applied_batch_for_key(session, idempotency_key)
     if replay is not None:
         return replay
     setup = provider_setup(
         session, institution=institution, name=name, provider=provider, connector=connector
     )
-    if has_vault and not vault_login:
-        raise ProviderSetupError("Choose a login from the search results.")
-    login = vault_item_id(vault_login) if has_vault and vault_login else None
     return _setup_write(
         lambda: create_provider(
             session,
@@ -260,7 +249,6 @@ def add_bank_provider(
             provider_key=setup.provider_key,
             provider_name=setup.provider_name,
             connector_key=setup.connector_key,
-            vault_item_id=login,
             idempotency_key=idempotency_key,
         )
     )
@@ -271,21 +259,18 @@ def edit_provider(
     settings: Settings,
     *,
     provider_key: str,
-    login_id: str | None,
     account_ids: Sequence[str],
     idempotency_key: str,
     name: str | None = None,
 ) -> Batch | None:
-    """Set a provider's name (when given) and its vault login (the current one when login_id is
-    None), and for a bank provider the accounts it fetches, as one batch. `account_ids` are account
-    numbers as text. None means nothing would change."""
+    """Set a provider's name (when given), and for a bank provider the accounts it fetches, as one
+    batch. `account_ids` are account numbers as text. None means nothing would change."""
     replay = applied_batch_for_key(session, idempotency_key)
     if replay is not None:
         return replay
     current = session.scalars(select(Provider).where(Provider.key == provider_key)).first()
     if current is None:
         raise ProviderSetupError(CHANGED_ELSEWHERE, conflict=True)
-    login = current.vault_item_id if login_id is None else vault_item_id(login_id)
     ids = (
         [account_number(value) for value in account_ids]
         if current.kind is ProviderKind.bank
@@ -296,7 +281,6 @@ def edit_provider(
             session,
             settings,
             provider_key=provider_key,
-            vault_item_id=login,
             account_ids=ids,
             idempotency_key=idempotency_key,
             name=name,
@@ -353,13 +337,11 @@ def _institution(
     return institution_id, [Change("institution", str(institution_id), None, row)]
 
 
-def _provider_change(
-    session: Session, provider: Provider, vault_item_id: str | None, name: str | None
-) -> list[Change]:
+def _provider_change(session: Session, provider: Provider, name: str | None) -> list[Change]:
     before = snapshot(session, "provider", provider.id)
     if before is None:
         return []
-    after = {**before, "vault_item_id": vault_item_id}
+    after = dict(before)
     if name is not None:
         after["name"] = name.strip()
     return [] if after == before else [Change("provider", str(provider.id), before, after)]

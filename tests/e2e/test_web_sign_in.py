@@ -1,16 +1,13 @@
 """Sign-in and sign-out routes, through FastAPI's test client with a fake owner check."""
 
 import getpass
-import tomllib
 from datetime import UTC, datetime
 from http.cookies import Morsel, SimpleCookie
-from pathlib import Path
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from web_support import EMAIL, PASSWORD, SESSION_COOKIE, FakeOwnerCheck, FakeVault
+from web_support import SESSION_COOKIE, FakeOwnerCheck
 
 from omsync.ledger.models import Provider, ProviderKind, SyncRun, SyncStatus
 from omsync.sync.providers import create_provider
@@ -80,36 +77,10 @@ def test_forged_cookie_does_not_open_a_protected_page(client: TestClient) -> Non
     assert response.headers["location"].startswith("/sign-in?next=")
 
 
-def test_the_bank_sync_vault_panel_disconnects_and_connects(
+def test_data_sync_page_renders_receipt_provider_and_extension_mode(
     signed_in: TestClient,
     app: FastAPI,
-    vault: FakeVault,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = tmp_path / "omsync.toml"
-    monkeypatch.setenv("OMSYNC_CONFIG", str(config))
-
-    disconnected = signed_in.post("/settings/sync/vault/disconnect")
-    assert disconnected.headers["hx-refresh"] == "true"
-    assert app.state.vault is None
-    assert vault.lock_calls == 1
-    assert "No vault" in signed_in.get("/settings/sync").text
-
-    connected = FakeVault()
-    app.state.vault_opener = lambda settings: connected
-    refused = signed_in.post(
-        "/settings/sync/vault/connect", data={"email": EMAIL, "password": "wrong"}
-    )
-    assert refused.status_code == 422
-    assert "Incorrect master password" in refused.text
-    assert app.state.vault is None
-
-    signed_in.post("/settings/sync/vault/connect", data={"email": EMAIL, "password": PASSWORD})
-    assert app.state.vault is connected and connected.is_unlocked()
-    assert tomllib.loads(config.read_text()) == {"vault": "bitwarden", "email": EMAIL}
-    assert "Vault unlocked" in signed_in.get("/settings/sync").text
-
     with app.state.session_factory() as db:
         create_provider(
             db,
@@ -117,7 +88,6 @@ def test_the_bank_sync_vault_panel_disconnects_and_connects(
             provider_key="amazon_personal",
             provider_name="Amazon Personal",
             connector_key="amazon",
-            vault_item_id="item-amazon",
             idempotency_key="test-amazon-personal",
         )
         db.add(
@@ -135,31 +105,9 @@ def test_the_bank_sync_vault_panel_disconnects_and_connects(
 
     sync_page = signed_in.get("/settings/sync?tab=receipts")
     assert sync_page.status_code == 200
+    assert "Chrome extension" in sync_page.text
     assert "Last sync" in sync_page.text
     assert "Succeeded" in sync_page.text
     assert "14 receipts" in sync_page.text
     assert "Amazon Personal" in sync_page.text
     assert ">amazon_personal<" not in sync_page.text
-
-    assert signed_in.get("/settings/sync/amazon_personal/edit/login").text == "Amazon (Ana)"
-
-    locked = signed_in.post("/settings/sync/vault/lock")
-    assert locked.status_code == 200 and "Unlock" in locked.text
-    assert not connected.is_unlocked()
-    assert "Picked" in signed_in.get("/settings/sync?tab=receipts").text
-    assert signed_in.get("/settings/sync/amazon_personal/edit/login").text == "Picked"
-
-    search = signed_in.get("/settings/sync/amazon_personal/edit/logins?q=amazon")
-    assert "hx-trigger" not in search.headers
-    assert 'name="place" value="inline"' in search.text
-    assert 'id="provider-edit-form-amazon_personal-password"' in search.text
-
-    inline = {"place": "inline", "form_id": "provider-edit-form-amazon_personal"}
-    refused = signed_in.post("/settings/sync/vault/unlock", data={**inline, "password": "wrong"})
-    assert refused.status_code == 422 and 'name="place" value="inline"' in refused.text
-    assert not connected.is_unlocked()
-
-    unlocked = signed_in.post("/settings/sync/vault/unlock", data={**inline, "password": PASSWORD})
-    assert "vault-unlocked" in unlocked.headers["hx-trigger"]
-    assert connected.is_unlocked() and "Vault unlocked." in unlocked.text
-    assert 'id="vault-panel"' in unlocked.text and "Lock" in unlocked.text

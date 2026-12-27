@@ -11,7 +11,6 @@ from ledgerkit import Ledger, plain, web_client
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from omsync.cli import sync as cli_sync
 from omsync.core.db import database_url, make_engine
 from omsync.core.settings import Settings
 from omsync.ingest.connectors import registry as bank_registry
@@ -31,7 +30,6 @@ def add_bank_provider(data_dir: Path, connector: str) -> None:
             name="Old bank login",
             connector_key=connector,
             institution_id=institution.id,
-            vault_item_id="item-1",
         )
         session.add(provider)
         session.flush()
@@ -66,12 +64,12 @@ def test_a_provider_outlives_its_connector(
     else:
         ledger.add_receipt_provider(connector)
         remove_connector(monkeypatch, receipt_registry, connector)
-    monkeypatch.setattr(cli_sync, "make_vault", lambda settings, email: None)
+    provider_key = ledger.query("SELECT key FROM provider")[0][0]
     client = web_client(ledger.data_dir)
 
     sync_page = client.get("/settings/sync", params={"tab": kind.value + "s"})
     account_page = client.get(f"/accounts/{ledger.query('SELECT id FROM account')[0][0]}")
-    result = ledger.cli("sync", "--all", ok=False)
+    result = ledger.cli("sync", provider_key, ok=False)
 
     assert sync_page.status_code == 200
     assert name in plain(sync_page.text)

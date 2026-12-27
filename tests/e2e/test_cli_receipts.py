@@ -18,9 +18,7 @@ from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
 from omsync import cli
-from omsync.cli import receipts as cli_receipts
 from omsync.core.db import database_url, make_engine
-from omsync.core.locks import SYNC_LOCK_NAME, LockBusy, exclusive_lock
 from omsync.core.settings import load_settings
 from omsync.ledger.categories import Category, Keyword
 from omsync.ledger.sources import Account, AccountType, Institution
@@ -189,39 +187,6 @@ def test_run_with_apply_writes_one_batch_and_a_second_run_applies_nothing(ready:
     assert again.exit_code == 0, again.output
     assert "Nothing to apply." in again.output
     assert scalar(ready, "SELECT COUNT(*) FROM batch") == 1
-
-
-class FakeFetch:
-    """Stands in for the Costco download, so no Chrome or network is used.
-
-    It records each call, and while it runs it checks that the sync lock is held, as the real
-    download must hold it. `saved` is what it returns, and `error` is raised instead if set.
-    """
-
-    def __init__(self, data_dir: Path) -> None:
-        self.data_dir = data_dir
-        self.calls: list[tuple[date, date]] = []
-        self.saved: list[Path] = []
-        self.error: BaseException | None = None
-        self.lock_was_held: bool | None = None
-
-    def __call__(self, settings, prompt, *, start: date, end: date) -> list[Path]:
-        self.calls.append((start, end))
-        try:
-            with exclusive_lock(self.data_dir / SYNC_LOCK_NAME):
-                self.lock_was_held = False
-        except LockBusy:
-            self.lock_was_held = True
-        if self.error is not None:
-            raise self.error
-        return self.saved
-
-
-@pytest.fixture
-def fetch(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> FakeFetch:
-    fake = FakeFetch(data_dir)
-    monkeypatch.setattr(cli_receipts, "fetch_receipts", fake)
-    return fake
 
 
 @pytest.fixture

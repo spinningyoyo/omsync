@@ -1,7 +1,6 @@
 """In-memory app sessions and the sign-in rate limiter. Nothing here is persisted.
 
-An app session is separate from the vault. Locking the vault never ends an app session, and
-ending an app session never touches the vault. The clock is injectable for tests.
+The clock is injectable for tests.
 """
 
 import secrets

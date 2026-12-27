@@ -12,22 +12,18 @@ from omsync.web.accounts_panel import account_groups, panel_grouping
 from omsync.web.deps import get_db
 from omsync.web.joint_view import JOINT_FULL, JOINT_HALF, joint_view
 from omsync.web.navigation import NAV_GROUPS
-from omsync.web.vault_logins import vault_status_view
 
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
 
 
 def shell_context(request: Request, db: Session, *, active: str, title: str) -> dict[str, Any]:
-    """The values every shell page needs: the rail, who is signed in, the vault's status and email
-    for the vault button, and the accounts panel."""
+    """The values every shell page needs: the rail, who is signed in, and the accounts panel."""
     return {
         "active": active,
         "title": title,
         "nav_groups": NAV_GROUPS,
         "user_name": request.state.session.name,
-        "vault_status": vault_status_view(request.app.state.vault),
-        "vault_email": request.app.state.settings.email or "",
         "account_groups": account_groups(db),
         "accounts_grouping": panel_grouping(db),
         # Counts shown on rail items. A key missing here shows no badge.

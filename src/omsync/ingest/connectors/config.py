@@ -1,10 +1,9 @@
 """Bank providers: how omsync fetches an institution's statements, read, and the rules for the
 accounts a bank provider fetches.
 
-A bank provider names a bank connector and the vault login it uses, and owns the accounts it
-fetches. An institution may have several providers, each fetching only its own accounts into the
-institution's folder. Creating, editing, and deleting a provider of any kind is in
-omsync.sync.providers.
+A bank provider names a bank connector and owns the accounts it fetches. An institution may have
+several providers, each fetching only its own accounts into the institution's folder. Creating,
+editing, and deleting a provider of any kind is in omsync.sync.providers.
 """
 
 import re
@@ -44,7 +43,6 @@ class ProviderInfo:
     institution_name: str
     connector_key: str
     name: str
-    vault_item_id: str | None
     enabled: bool
     account_ids: tuple[int, ...]
 
@@ -70,7 +68,6 @@ def list_providers(session: Session) -> list[ProviderInfo]:
             institution_name=institution_name,
             connector_key=provider.connector_key,
             name=provider.name,
-            vault_item_id=provider.vault_item_id,
             enabled=bool(provider.enabled),
             account_ids=tuple(accounts.get(provider.id, [])),
         )

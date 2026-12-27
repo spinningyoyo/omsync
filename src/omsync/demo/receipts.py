@@ -41,7 +41,6 @@ def setup_providers(session: Session) -> None:
             provider_key=key,
             provider_name=name,
             connector_key=key,
-            vault_item_id=None,
             kind=ProviderKind.receipt,
             idempotency_key=f"demo:provider:receipt:{key}",
         )

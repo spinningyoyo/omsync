@@ -1,8 +1,8 @@
 """Receipt vendor profiles: a Provider of kind receipt, read as a VendorProfile.
 
-A profile names a receipt vendor (Costco, Amazon), a label, and an optional vault login. Its key
-names the folder its receipts are kept in, and the receipts it holds are the rows of its provider.
-Creating, editing, and deleting one is in omsync.sync.providers, as for a bank provider.
+A profile names a receipt vendor (Costco, Amazon) and a label. Its key names the folder its
+receipts are kept in, and the receipts it holds are the rows of its provider. Creating, editing,
+and deleting one is in omsync.sync.providers, as for a bank provider.
 """
 
 from dataclasses import dataclass
@@ -27,7 +27,6 @@ class VendorProfile:
     key: str
     vendor_key: str
     name: str
-    vault_item_id: str | None = None
 
 
 def to_profile(provider: Provider) -> VendorProfile:
@@ -35,7 +34,6 @@ def to_profile(provider: Provider) -> VendorProfile:
         key=provider.key,
         vendor_key=provider.connector_key,
         name=provider.name,
-        vault_item_id=provider.vault_item_id,
     )
 
 

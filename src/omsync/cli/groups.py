@@ -18,9 +18,8 @@ rules_app = typer.Typer(
 )
 providers_app = typer.Typer(help="Bank providers: list them. Edit them on the Data sync page.")
 receipts_app = typer.Typer(
-    help="Receipts: match a vendor's receipts to your transactions, list the vendors, or download."
+    help="Receipts: match a vendor's receipts to your transactions, or list the vendors."
 )
-fetch_app = typer.Typer(help="Download a vendor's receipts from its website into receipts/.")
 backup_app = typer.Typer(
     help="Backups: archive the data directory, list the archives, or restore one. "
     "`db backup` copies only the database."
@@ -38,7 +37,6 @@ app.add_typer(keywords_app, name="keywords")
 app.add_typer(rules_app, name="rules")
 app.add_typer(providers_app, name="providers")
 app.add_typer(receipts_app, name="receipts")
-receipts_app.add_typer(fetch_app, name="fetch")
 app.add_typer(backup_app, name="backup")
 app.add_typer(export_app, name="export")
 app.add_typer(rental_app, name="rental")

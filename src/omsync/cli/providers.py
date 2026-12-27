@@ -1,4 +1,4 @@
-"""`omsync providers`: the bank providers, which connector and login each uses, and its accounts.
+"""`omsync providers`: the bank providers, which connector each uses, and its accounts.
 
 Providers are added, edited, and deleted on the Data sync page of the web app, where each change is
 a batch that `omsync batches undo` can reverse.
@@ -13,19 +13,18 @@ from omsync.ingest.connectors.config import list_providers
 
 @providers_app.command("list")
 def providers_list() -> None:
-    """List each provider: institution, connector, vault login, and accounts it fetches."""
+    """List each provider: institution, connector, and accounts it fetches."""
     with ready_session() as (_settings, session):
         providers = list_providers(session)
     if not providers:
         typer.echo("No providers yet. Add one on the Data sync page of the web app.")
         return
     for provider in providers:
-        login = "login set" if provider.vault_item_id else "no login"
         accounts = len(provider.account_ids)
         state = "" if provider.enabled else "  (turned off)"
         typer.echo(
             f"{provider.key:<16}  {provider.institution_key:<14}  {provider.connector_key:<14}  "
-            f"{login:<10}  {_accounts(accounts)}{state}"
+            f"{_accounts(accounts)}{state}"
         )
 
 

@@ -14,15 +14,23 @@ _ENV_NAMES: dict[str, str] = {
     "OMSYNC_DATA_DIR": "data_dir",
     "OMSYNC_HOST": "host",
     "OMSYNC_PORT": "port",
-    "OMSYNC_VAULT_IDLE_MINUTES": "vault_idle_minutes",
-    "OMSYNC_EMAIL": "email",
-    "OMSYNC_VAULT": "vault",
+    "OMSYNC_EXTENSION_BROWSER_PROFILE": "extension_browser_profile",
 }
-_TOML_KEYS = ("data_dir", "host", "port", "vault_idle_minutes", "email", "vault")
-_WRITABLE_KEYS = ("data_dir", "port", "vault_idle_minutes", "email", "vault")
+_TOML_KEYS = (
+    "data_dir",
+    "host",
+    "port",
+    "extension_browser_profile",
+)
+_WRITABLE_KEYS = (
+    "data_dir",
+    "port",
+    "extension_browser_profile",
+)
 
-# The vaults omsync can read bank logins from. "none" means you sign in to each bank yourself.
-VAULT_CHOICES = ("none", "bitwarden")
+# Which Chrome profile App-first extension sync opens: the user's normal Chrome profile or
+# omsync's dedicated browser_profile_dir.
+EXTENSION_BROWSER_PROFILE_CHOICES = ("default", "omsync")
 
 # omsync listens on this machine only. Remote access needs a design and security review first,
 # so no setting may widen the bind address.
@@ -39,9 +47,7 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: Path("~/omsync-data").expanduser())
     host: str = LOCAL_HOST
     port: int = 8765
-    vault_idle_minutes: int = 15
-    email: str | None = None  # the vault account's email, which unlocks the vault
-    vault: str = "none"
+    extension_browser_profile: str = "default"
     config_source: Path | None = field(default=None, compare=False)
 
     @property
@@ -59,6 +65,10 @@ class Settings:
     @property
     def browser_profile_dir(self) -> Path:
         return self.data_dir / "browser-profile"
+
+    @property
+    def extension_token_path(self) -> Path:
+        return self.data_dir / "extension-token.json"
 
     @property
     def backups_dir(self) -> Path:
@@ -113,10 +123,12 @@ def _validate(settings: Settings) -> None:
         )
     if not 1 <= settings.port <= 65535:
         raise ValueError(f"port must be between 1 and 65535, got {settings.port}")
-    if settings.vault not in VAULT_CHOICES:
-        raise ValueError(f"vault must be one of {', '.join(VAULT_CHOICES)}, got {settings.vault!r}")
-    if settings.vault_idle_minutes < 0:
-        raise ValueError("vault_idle_minutes must not be negative")
+    if settings.extension_browser_profile not in EXTENSION_BROWSER_PROFILE_CHOICES:
+        allowed = ", ".join(EXTENSION_BROWSER_PROFILE_CHOICES)
+        raise ValueError(
+            f"extension_browser_profile must be one of {allowed}, "
+            f"got {settings.extension_browser_profile!r}"
+        )
 
 
 def _read_toml(path: Path) -> tuple[dict[str, Any], Path | None]:
@@ -134,9 +146,9 @@ def _coerce(key: str, value: object) -> object:
     """Convert a raw TOML or environment value to the field's type."""
     if key == "data_dir":
         return Path(str(value)).expanduser()
-    if key in ("host", "email"):
+    if key == "host":
         return str(value)
-    if key == "vault":
+    if key == "extension_browser_profile":
         return str(value).strip().lower()
     if isinstance(value, bool) or not isinstance(value, int | str):
         raise ValueError(f"{key} must be an integer, got {value!r}")
@@ -191,7 +203,7 @@ def update_settings(updates: Mapping[str, str], config_path: Path | None = None)
 
 
 def _toml_value(key: str, value: object) -> str:
-    if key in ("port", "vault_idle_minutes"):
+    if key == "port":
         return str(_coerce(key, value))
     # A JSON string is a valid TOML basic string when non-ASCII characters stay unescaped.
     return json.dumps(str(value), ensure_ascii=False)

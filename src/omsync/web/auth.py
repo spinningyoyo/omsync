@@ -11,6 +11,8 @@ from urllib.parse import quote, urlsplit
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse, Response
 
+from omsync.core.extension_auth import verify_token
+
 SESSION_COOKIE = "omsync_session"
 SIGN_IN_PATH = "/sign-in"
 # The demo's sign-in: 404 unless the server runs in demo mode, and it signs in no one's account.
@@ -18,6 +20,7 @@ DEMO_SIGN_IN_PATH = "/sign-in/demo"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 PUBLIC_PATHS = frozenset({SIGN_IN_PATH, DEMO_SIGN_IN_PATH, "/health"})
 PUBLIC_PREFIXES = ("/static/",)
+EXTENSION_API_PREFIX = "/api/extension/v1/"
 _MAX_NEXT_LENGTH = 2048
 
 
@@ -58,6 +61,30 @@ def same_origin(request: Request) -> bool:
     return parts.scheme == request.url.scheme and parts.netloc.lower() == host.lower()
 
 
+def _extension_origin(request: Request) -> str | None:
+    origin = request.headers.get("origin", "")
+    if origin.startswith("chrome-extension://"):
+        return origin
+    return None
+
+
+def _apply_extension_cors(response: Response, origin: str | None) -> Response:
+    if origin is not None:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+        response.headers["Vary"] = "Origin"
+    return response
+
+
+def _bearer_token(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer":
+        return ""
+    return token.strip()
+
+
 def install_guard(app: FastAPI) -> None:
     """Register the middleware. It reads the session store from app.state at request time."""
 
@@ -66,6 +93,18 @@ def install_guard(app: FastAPI) -> None:
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         path = request.url.path
+        if path.startswith(EXTENSION_API_PREFIX):
+            origin = _extension_origin(request)
+            if request.method == "OPTIONS":
+                return _no_store(_apply_extension_cors(Response(status_code=204), origin), path)
+            if not verify_token(request.app.state.settings, _bearer_token(request)):
+                denied = Response(
+                    '{"detail":"Invalid or missing extension token."}',
+                    status_code=401,
+                    media_type="application/json",
+                )
+                return _no_store(_apply_extension_cors(denied, origin), path)
+            return _no_store(_apply_extension_cors(await call_next(request), origin), path)
         if request.method in UNSAFE_METHODS and not same_origin(request):
             return _no_store(Response("Cross-site request refused.", status_code=403), path)
         if not is_public(path):
@@ -92,8 +131,10 @@ def _unauthenticated(request: Request) -> Response:
 def _no_store(response: Response, path: str) -> Response:
     """Keep pages out of the browser's cache, so Back after sign-out re-checks the session.
 
-    Static files may be cached, so they are left alone.
+    App scripts and stylesheets revalidate with ETag so updates take effect without a hard reload.
     """
-    if not path.startswith("/static/"):
+    if path.startswith(("/static/js/", "/static/css/")):
+        response.headers["Cache-Control"] = "no-cache"
+    elif not path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store"
     return response

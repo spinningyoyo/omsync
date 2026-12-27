@@ -1,174 +1,176 @@
-{# The Data sync status: the Sync all button, the status region with a line per provider, the Cancel
-   button, and the question slot. The region polls
-   itself while a job runs. The slot sits outside it and is replaced only when its question or
-   notice changes, so a poll never wipes an answer being typed. See routes/settings_providers.py and
-   web/sync_runner.py. #}
-{% from "components/button.html" import button %}
-{% from "components/icon.html" import icon %}
-{% from "components/institution_logo.html" import institution_logo with context %}
-{% from "components/password_field.html" import password_field %}
-{% from "settings/parts.html" import step_error %}
+{# The Data sync controls: each provider card's Sync button, inline card handoff strip, and the
+   Chrome extension pairing popover. See routes/settings_providers.py and settings_extension.py. #}
+{% from "components/button.html" import button with context %}
+{% from "components/icon.html" import icon with context %}
 {% from "components/popover.html" import popover %}
-{% from "components/dialog.html" import dialog with context %}
-{% from "components/vault_status.html" import vault_status as vault_status_line, VAULT_STATUS_PAGE %}
 
-{# The vault button in the page header: the vault's status, or No vault, with a panel that connects,
-   unlocks, locks or disconnects Bitwarden. The status line inside the button polls and redraws
-   itself; the panel is outside that line, so a poll never wipes what is being typed. A request that
-   needs the vault while it is locked sends the vault-unlock event, which opens the panel (see
-   routes/settings_vault.py). The demo shows the status alone. #}
-{% macro vault_control(status, email) -%}
-{%- if demo_mode %}
-{{ vault_status_line(status, VAULT_STATUS_PAGE) }}
+{# A provider card's Sync button: replaces its own card in place with the live inline status. #}
+{% macro sync_button(key, name="", disabled=false) -%}
+{{ button(variant="icon", size="sm", icon="rotate-ccw", disabled=disabled, aria_label=("Sync " ~ name) | trim, class_="icon-tip", attrs={"data-tip": "Sync", "hx-post": "/settings/sync/" ~ key ~ "/sync", "hx-target": "#provider-" ~ key, "hx-swap": "outerHTML"}) }}
+{%- endmacro %}
+
+{# Inline sync status shown inside a provider card during or after a sync. #}
+{% macro provider_handoff_strip(card, handoff) -%}
+{%- if handoff.state == "waiting" %}
+<div class="flex flex-col gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 p-3 text-xs theme-dark:border-indigo-700/50 theme-dark:bg-indigo-tint-10" role="status" aria-live="polite">
+  <span class="hidden" aria-hidden="true"
+        hx-get="/settings/sync/{{ card.key }}/status?after={{ handoff.after_run_id }}"
+        hx-trigger="every 2s, visibilitychange from:document, focus from:window"
+        hx-target="#provider-{{ card.key }}"
+        hx-swap="outerHTML"
+        hx-sync="this:drop"></span>
+  <div class="flex items-center justify-between gap-2">
+    <span class="flex items-center gap-2 font-medium text-primary">
+      <span class="inline-block h-2 w-2 rounded-full bg-indigo-500 animate-pulse" aria-hidden="true"></span>
+      <span>{{ handoff.headline }}</span>
+    </span>
+    <div class="flex items-center gap-1">
+      <button type="button" class="rounded-md px-2 py-0.5 text-xs font-medium text-secondary hover:bg-container hover:text-primary focus-ring cursor-pointer"
+              hx-post="/settings/sync/{{ card.key }}/sync" hx-target="#provider-{{ card.key }}" hx-swap="outerHTML">Reopen</button>
+      <button type="button" class="rounded-md px-2 py-0.5 text-xs font-medium text-secondary hover:bg-container hover:text-primary focus-ring cursor-pointer"
+              hx-get="/settings/sync/{{ card.key }}/card" hx-target="#provider-{{ card.key }}" hx-swap="outerHTML">Cancel</button>
+    </div>
+  </div>
+  {%- if handoff.detail %}
+  <p class="text-secondary">{{ handoff.detail }}</p>
+  {%- endif %}
+</div>
+{%- elif handoff.state == "succeeded" %}
+<div class="flex flex-col gap-2 rounded-lg border border-green-200 bg-green-50/70 p-3 text-xs theme-dark:border-green-700/50 theme-dark:bg-green-tint-10" role="status" aria-live="polite">
+  <div class="flex items-center justify-between gap-2">
+    <span class="flex items-center gap-1.5 font-medium text-success">
+      {{ icon("circle-check", 14) }}
+      <span>{{ handoff.headline }}</span>
+    </span>
+    <button type="button" class="inline-flex h-5 w-5 items-center justify-center rounded text-secondary hover:bg-container hover:text-primary focus-ring cursor-pointer" aria-label="Dismiss sync status"
+            hx-get="/settings/sync/{{ card.key }}/card" hx-target="#provider-{{ card.key }}" hx-swap="outerHTML">{{ icon("x", 12) }}</button>
+  </div>
+  {%- if handoff.detail %}
+  <p class="text-primary">{{ handoff.detail }}</p>
+  {%- endif %}
+  {%- if handoff.link_key %}
+  <div class="pt-0.5">
+    {{ button("Link accounts", variant="outline", size="sm", attrs={"hx-get": "/settings/sync/" ~ handoff.link_key ~ "/link", "hx-target": "#link-accounts", "hx-swap": "innerHTML"}) }}
+  </div>
+  {%- endif %}
+</div>
 {%- else %}
-{%- set trigger -%}
+<div class="flex flex-col gap-2 rounded-lg border border-red-200 bg-red-50/70 p-3 text-xs theme-dark:border-red-700/50 theme-dark:bg-red-tint-10" role="alert" aria-live="assertive">
+  <div class="flex items-center justify-between gap-2">
+    <span class="flex items-center gap-1.5 font-medium text-destructive">
+      {{ icon("circle-alert", 14) }}
+      <span>{{ handoff.headline }}</span>
+    </span>
+    <button type="button" class="inline-flex h-5 w-5 items-center justify-center rounded text-secondary hover:bg-container hover:text-primary focus-ring cursor-pointer" aria-label="Dismiss sync error"
+            hx-get="/settings/sync/{{ card.key }}/card" hx-target="#provider-{{ card.key }}" hx-swap="outerHTML">{{ icon("x", 12) }}</button>
+  </div>
+  {%- if handoff.detail %}
+  <p class="text-primary">{{ handoff.detail }}</p>
+  {%- endif %}
+  {%- if handoff.link_key %}
+  <div class="pt-0.5">
+    {{ button("Link accounts", variant="outline", size="sm", attrs={"hx-get": "/settings/sync/" ~ handoff.link_key ~ "/link", "hx-target": "#link-accounts", "hx-swap": "innerHTML"}) }}
+  </div>
+  {%- endif %}
+</div>
+{%- endif %}
+{%- endmacro %}
+
+{# The Chrome extension button in the page header: 3-state indicator (not set up, waiting, connected). #}
+{% macro extension_trigger(token, seen="") -%}
+{%- set connected = token and (seen or token.paired_at) -%}
 <span class="flex items-center gap-2">
-  {{ institution_logo("bitwarden", "Bitwarden", 18) }}
-  {%- if status %}{{ vault_status_line(status, VAULT_STATUS_PAGE, poll=true) }}{% else %}<span class="whitespace-nowrap">No vault</span>{% endif -%}
-</span>
-{%- endset %}
-{% call popover(id="vault-popover", label="Vault", trigger_html=trigger, value=status.label if status else "No vault", panel_class="w-80 max-w-[calc(100vw-2rem)] p-4", open_on="vault-unlock") %}
-{{ vault_panel(status, email) }}
-{% endcall %}
-{%- endif %}
-{%- endmacro %}
-
-{# The panel's content, by the vault's state: no vault shows the Connect form, a locked one the
-   Unlock form, an unlocked one its status with Lock. pending is what an unlock then does (a sync to
-   start, or a search to run again). A refused change redraws the panel with its reason. oob=true
-   swaps it in place out of band. #}
-{% macro vault_panel(status, email, message="", pending="", oob=false) -%}
-<div id="vault-panel" class="flex flex-col gap-3" hx-target="#vault-panel" hx-swap="outerHTML"{% if oob %} hx-swap-oob="true"{% endif %}>
-  <div class="flex items-center gap-2">
-    {{ institution_logo("bitwarden", "Bitwarden", 20) }}
-    <p class="text-sm font-medium text-primary">Bitwarden</p>
-  </div>
-  {{ step_error(message) }}
-  {%- if not has_vault %}
-  <p class="text-xs text-secondary">Fills in logins at each sync. The master password is not stored.</p>
-  <form class="flex flex-col gap-3" hx-post="/settings/sync/vault/connect" hx-disabled-elt="find button[type='submit']">
-    <label class="form-field">
-      <span class="form-field__label">Email</span>
-      <input type="email" name="email" value="{{ email }}" required autocomplete="email" class="form-field__input">
-    </label>
-    {{ password_field() }}
-    <div class="flex justify-end">{{ button("Connect", variant="primary", size="sm", type="submit", busy_text="Connecting…") }}</div>
-  </form>
-  {%- elif not status.unlocked %}
-  <form class="flex flex-col gap-3" hx-post="/settings/sync/vault/unlock" hx-disabled-elt="find button[type='submit']">
-    <p class="text-xs text-secondary">Vault locked. Enter your master password (not stored).</p>
-    <input type="hidden" name="pending" value="{{ pending }}">
-    {{ password_field(data_autofocus=true) }}
-    <div class="flex items-center justify-between gap-3">
-      <span class="min-w-0 truncate text-xs text-secondary">{{ email }}</span>
-      <div class="flex items-center gap-2">
-        {{ disconnect_dialog() }}
-        {{ button("Unlock", variant="primary", size="sm", type="submit", busy_text="Unlocking…") }}
-      </div>
-    </div>
-  </form>
+  {%- if connected %}
+  <span class="inline-block h-2 w-2 rounded-full bg-green-500" aria-hidden="true"></span>
+  <span class="whitespace-nowrap">Extension connected</span>
+  {%- elif token %}
+  <span class="inline-block h-2 w-2 rounded-full bg-yellow-500" aria-hidden="true"></span>
+  <span class="whitespace-nowrap">Extension · Waiting</span>
   {%- else %}
-  <p class="text-xs text-secondary">{{ status.detail }}</p>
-  <div class="flex items-center justify-between gap-3">
-    <span class="min-w-0 truncate text-sm text-secondary">{{ email }}</span>
-    <div class="flex items-center gap-2">
-      {{ disconnect_dialog() }}
-      {{ button("Lock", variant="primary", size="sm", attrs={"hx-post": "/settings/sync/vault/lock"}) }}
-    </div>
-  </div>
+  {{ icon("puzzle", 16) }}
+  <span class="whitespace-nowrap">Extension</span>
   {%- endif %}
-</div>
+</span>
 {%- endmacro %}
 
-{# Disconnect asks first in a dialog: afterwards you sign in at each site yourself. #}
-{% macro disconnect_dialog() -%}
-{% call dialog(id="disconnect-vault", title="Disconnect the vault", trigger="Disconnect", trigger_size="sm", subtitle="You then sign in at each site yourself.", width="sm") %}
-  <div class="flex justify-end gap-2">
-    {{ button("Cancel", variant="outline", attrs={"data-action": "dialog#close"}) }}
-    {{ button("Disconnect", variant="primary", attrs={"hx-post": "/settings/sync/vault/disconnect"}) }}
-  </div>
+{% macro extension_control(token, profile, seen="") -%}
+{%- if not demo_mode %}
+{%- set connected = token and (seen or token.paired_at) -%}
+{%- set trigger = extension_trigger(token, seen=seen) -%}
+{% call popover(id="extension-popover", label="Chrome extension", trigger_html=trigger, value=("Connected" if connected else ("Waiting" if token else "Not paired")), panel_class="w-80 max-w-[calc(100vw-2rem)] p-4") %}
+{{ extension_panel(token, profile, seen=seen) }}
 {% endcall %}
-{%- endmacro %}
-
-{# The Sync all button at the top right of the page header. oob=true swaps it in place when a job starts or ends. #}
-{% macro sync_all_control(busy, oob=false) -%}
-<div id="sync-all-control"{% if oob %} hx-swap-oob="true"{% endif %}>
-  {{ button("Sync all", variant="primary", icon="rotate-ccw", disabled=busy, attrs={"hx-post": "/settings/sync/sync_all", "hx-target": "#sync-status", "hx-swap": "outerHTML"}) }}
-</div>
-{%- endmacro %}
-
-{# A provider card's Sync button: an icon, named on hover. #}
-{% macro sync_button(key, busy, name="") -%}
-{{ button(variant="icon", size="sm", icon="rotate-ccw", aria_label=("Sync " ~ name) | trim, disabled=busy, class_="icon-tip", attrs={"data-tip": "Sync", "hx-post": "/settings/sync/" ~ key ~ "/sync", "hx-target": "#sync-status", "hx-swap": "outerHTML"}) }}
-{%- endmacro %}
-
-{# The status region. It is empty until a sync has something to say: while a job runs, after it
-   ends, or when the vault must be unlocked first. It polls its own state every two seconds while a
-   job runs, and stops once the job has finished. shown names the question or notice the page
-   already shows, so the poll can tell whether the slot must be sent again. #}
-{% macro sync_region(status, notice="") -%}
-{%- if status.idle and not notice %}
-<section id="sync-status" aria-live="polite" class="hidden"></section>
-{%- else %}
-<section id="sync-status" aria-live="polite" aria-labelledby="sync-status-title" class="flex flex-col gap-3 rounded-xl bg-container p-5 shadow-border-xs"{% if status.running %} hx-get="/settings/sync/status?shown={{ status.shown_number }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h2 id="sync-status-title" class="text-base font-medium text-primary">Sync</h2>
-    {%- if status.running %}
-    {{ button("Cancelling…" if status.cancelling else "Cancel sync", variant="outline", size="sm", icon="x", disabled=status.cancelling, attrs={"hx-post": "/settings/sync/cancel", "hx-target": "#sync-status", "hx-swap": "outerHTML"}) }}
-    {%- endif %}
-  </div>
-  <p class="text-sm text-primary">{{ status.headline }} <span class="text-secondary">Keep the Chrome window open until sync finishes.</span></p>
-  {%- if notice %}
-  {{ step_error(notice) }}
-  {%- endif %}
-  {%- if status.lines %}
-  <ul class="flex flex-col gap-2 text-sm">
-    {%- for line in status.lines %}
-    <li class="flex flex-wrap items-baseline gap-x-2">
-      <span class="font-medium text-primary">{{ line.name }}</span>
-      <span class="{{ line.tone }}">{{ line.label }}</span>
-      {%- if line.detail %}<span class="text-secondary">{{ line.detail }}</span>{% endif %}
-      {%- if line.link %}{{ button("Link accounts", variant="outline", size="sm", attrs={"hx-get": "/settings/sync/" ~ line.key ~ "/link", "hx-target": "#link-accounts", "hx-swap": "innerHTML"}) }}{% endif %}
-    </li>
-    {%- endfor %}
-  </ul>
-  {%- endif %}
-</section>
 {%- endif %}
 {%- endmacro %}
 
-{# The question a connector asked, such as for an MFA code, or the notice it shows in its place, such
-   as a QR to scan. A secret answer is a password field. The container is swapped out of band, so the
-   region can be replaced without touching it. #}
-{% macro sync_question(question, notice=none, oob=false) -%}
-<div id="sync-question" class="empty:hidden"{% if oob %} hx-swap-oob="true"{% endif %}>{%- if question is none and notice is not none %}
-  <section class="flex flex-col items-center gap-3 rounded-xl bg-container p-5 text-center shadow-border-xs" aria-label="The sync needs you">
-    <p class="text-sm font-medium text-primary">{{ notice.text }}</p>
-    {%- if notice.image %}
-    <img src="{{ notice.image }}" alt="QR code to scan with your phone" width="200" height="200" class="rounded-lg bg-white p-2" style="image-rendering: pixelated">
-    {%- endif %}
-    <p class="text-xs text-secondary">The sync goes on by itself once you approve.</p>
-  </section>
+{% macro extension_panel(token, profile, new_token="", message="", error=false, seen="") -%}
+{%- set connected = token and (seen or token.paired_at) -%}
+{%- set waiting = token and not connected -%}
+<div id="extension-panel" class="flex flex-col gap-3" hx-target="#extension-panel" hx-swap="outerHTML">
+  {%- if waiting %}
+  <span class="hidden" aria-hidden="true"
+        hx-get="/settings/sync/extension/status"
+        hx-trigger="every 2s, visibilitychange from:document, focus from:window"
+        hx-target="#extension-panel"
+        hx-swap="outerHTML"
+        hx-sync="this:drop"></span>
   {%- endif %}
-  {%- if question is not none and question.button %}
-  <form id="sync-answer-form" class="flex flex-col gap-3 rounded-xl bg-container p-5 shadow-border-xs" hx-post="/settings/sync/answer" hx-target="#sync-status" hx-swap="outerHTML">
-    <input type="hidden" name="answer" value="confirmed">
-    <p class="text-sm font-medium text-primary">{{ question.text }}</p>
-    <div class="flex justify-end">{{ button(question.button, variant="primary", type="submit") }}</div>
-  </form>
-  {%- elif question is not none %}
-  <form id="sync-answer-form" class="flex flex-col gap-3 rounded-xl bg-container p-5 shadow-border-xs" hx-post="/settings/sync/answer" hx-target="#sync-status" hx-swap="outerHTML"{% if question.digits %} data-controller="auto-submit" data-auto-submit-length-value="{{ question.digits }}" data-action="htmx:afterRequest->auto-submit#done"{% endif %}>
+  <div class="flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2">
+      {{ icon("puzzle", 18) }}
+      <p class="text-sm font-medium text-primary">Chrome extension</p>
+    </div>
+    {%- if connected %}
+    <span class="inline-flex items-center gap-1.5 text-xs font-medium text-success">
+      <span class="inline-block h-1.5 w-1.5 rounded-full bg-green-500" aria-hidden="true"></span>
+      <span>{{ seen or "Connected" }}</span>
+    </span>
+    {%- elif token %}
+    <span class="inline-flex items-center gap-1.5 text-xs font-medium text-warning">
+      <span class="inline-block h-1.5 w-1.5 rounded-full bg-yellow-500" aria-hidden="true"></span>
+      <span>Waiting for extension</span>
+    </span>
+    {%- else %}
+    <span class="text-xs text-secondary">Not connected</span>
+    {%- endif %}
+  </div>
+  {%- if message %}
+  <p class="text-xs {{ 'text-destructive' if error else 'text-secondary' }}" role="{{ 'alert' if error else 'status' }}">{{ message }}</p>
+  {%- endif %}
+  {%- if new_token %}
+  <div class="flex flex-col gap-1.5" data-copy-group>
+    <span class="text-xs font-medium text-secondary">Pairing code (shown once)</span>
+    <div class="flex items-center gap-1.5">
+      <input type="text" readonly value="{{ new_token }}" class="w-full rounded-md border border-secondary bg-container-inset px-2.5 py-1.5 font-mono text-xs text-primary focus-ring" data-copy-source>
+      <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-md border border-secondary bg-container px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-container-hover focus-ring cursor-pointer transition-colors" data-action="sync-page#copyCode">
+        <span data-copy-icon="idle" class="inline-flex">{{ icon("copy", 13) }}</span>
+        <span data-copy-icon="done" class="hidden inline-flex text-success">{{ icon("check", 13) }}</span>
+        <span data-copy-label>Copy</span>
+      </button>
+    </div>
+    <p class="hidden text-xs font-medium text-success" role="status" aria-live="polite" data-copy-feedback>Copied — paste this into the omsync Chrome extension.</p>
+  </div>
+  {%- elif token %}
+  <p class="text-xs text-secondary">Active code: <code class="font-mono text-primary">{{ token.prefix }}…</code></p>
+  {%- else %}
+  <p class="text-xs text-secondary">Generate a pairing code, then paste it into the omsync Chrome extension.</p>
+  {%- endif %}
+  <div class="flex items-center justify-between gap-2">
+    {%- if token %}
+    {{ button("Revoke", variant="outline", size="sm", attrs={"hx-post": "/settings/sync/extension/revoke"}) }}
+    {%- else %}
+    <span></span>
+    {%- endif %}
+    {{ button("New code" if token else "Generate code", variant="primary", size="sm", attrs={"hx-post": "/settings/sync/extension/token"}) }}
+  </div>
+  <form class="flex flex-col gap-2 pt-3 border-t border-divider" hx-post="/settings/sync/extension/profile" hx-trigger="change">
     <label class="form-field">
-      <span class="form-field__label">{{ question.text }}</span>
-      {%- if question.secret %}
-      <input class="form-field__input" type="password" name="answer" autocomplete="off" required autofocus>
-      {%- else %}
-      <input class="form-field__input" type="text" name="answer" inputmode="numeric" autocomplete="one-time-code" required autofocus{% if question.digits %} data-auto-submit-target="input" data-action="input->auto-submit#check"{% endif %}>
-      {%- endif %}
+      <span class="form-field__label">Chrome window for sync</span>
+      <select name="browser_profile" class="form-field__input">
+        <option value="default"{% if profile == "default" %} selected{% endif %}>Your usual Chrome profile</option>
+        <option value="omsync"{% if profile == "omsync" %} selected{% endif %}>Separate omsync profile</option>
+      </select>
     </label>
-    <p class="text-xs text-secondary">Sent to the site, not stored.{% if question.digits %} Sends once all {{ question.digits }} digits are in.{% endif %}</p>
-    <div class="flex justify-end">{{ button("Send answer", variant="primary", type="submit") }}</div>
   </form>
-  {%- endif -%}
 </div>
 {%- endmacro %}
