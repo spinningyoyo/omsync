@@ -1,9 +1,10 @@
 {% extends "layouts/settings.html" %}
 {% from "layouts/shell_parts.html" import page_header %}
 {% from "settings/parts.html" import doctor_list with context %}
+{% from "settings/about_fragments.html" import about_updates with context %}
 
 {% block settings_page %}
-{{ page_header(page_title, "Version, license, data folder, and health checks.") }}
+{{ page_header(page_title, "Version, updates, license, data folder, and health checks.") }}
 <section class="flex flex-col gap-4 rounded-xl bg-container p-5 shadow-border-xs" aria-labelledby="about-title">
   <h2 id="about-title" class="sr-only">About omsync</h2>
   <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
@@ -14,15 +15,18 @@
     <dt class="text-secondary">Data directory</dt>
     <dd class="break-all text-primary">{{ data_dir }}{% if demo_mode %} <span class="text-secondary">(a temporary folder, deleted when the server stops)</span>{% endif %}</dd>
   </dl>
-  <p class="text-sm text-secondary">Runs on this Mac and sends nothing. Your data is the data folder.</p>
+  <p class="text-sm text-secondary">Your financial data never leaves this computer. Optional update checks only read the latest version number from GitHub.</p>
 </section>
+{% if not demo_mode %}
+{{ about_updates(version, check_updates, update_info, dev_checkout) }}
+{% endif %}
 <section class="flex flex-col gap-4 rounded-xl bg-container p-5 shadow-border-xs" aria-labelledby="doctor-title">
   <h2 id="doctor-title" class="text-sm font-medium text-primary">Checks</h2>
   {%- if demo_mode %}
   <p class="text-sm text-secondary">Demo: nothing to check.</p>
   {%- else %}
   {{ doctor_list(checks) }}
-  <p class="text-xs text-secondary">The same checks run in a terminal with <code>omsync doctor</code>. They are read on this Mac and sent nowhere.</p>
+  <p class="text-xs text-secondary">The same checks run in a terminal with <code>omsync doctor</code>. They are read on this computer and sent nowhere.</p>
   {%- endif %}
 </section>
 {% endblock %}

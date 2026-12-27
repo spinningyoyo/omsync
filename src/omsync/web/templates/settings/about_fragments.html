@@ -1,0 +1,43 @@
+{# HTMX fragment for the Updates section on Settings -> About. #}
+{% from "components/button.html" import button %}
+
+{% macro about_updates(version, check_updates, update_info=none, dev_checkout=false, message="", error=false) -%}
+<section id="about-updates" class="flex flex-col gap-4 rounded-xl bg-container p-5 shadow-border-xs" aria-labelledby="updates-title" hx-target="#about-updates" hx-swap="outerHTML">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 id="updates-title" class="text-sm font-medium text-primary">Updates</h2>
+    {{ button("Check now", variant="outline", size="sm", attrs={"hx-post": "/settings/about/check-update"}) }}
+  </div>
+  {%- if update_info and update_info.error %}
+  <p class="text-xs text-destructive" role="alert">{{ update_info.error }}</p>
+  {%- elif update_info and update_info.update_available %}
+  <div class="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs theme-dark:border-amber-700/50 theme-dark:bg-amber-tint-10" role="status">
+    <p class="font-medium text-primary">omsync v{{ update_info.latest_version }} is available (you have v{{ version }}).</p>
+    <p class="text-secondary">
+      {%- if dev_checkout %}
+      Running from a git checkout. Update with <code class="font-mono text-primary">git pull &amp;&amp; uv sync</code>.
+      {%- else %}
+      Quit omsync, run <code class="font-mono text-primary">omsync update</code> (or double-click <strong>Update omsync</strong>), then click <strong>Reload</strong> in the Chrome extension.
+      {%- endif %}
+    </p>
+    <a href="{{ update_info.release_url }}" target="_blank" rel="noopener noreferrer" class="w-fit font-medium text-primary underline underline-offset-2">View release notes</a>
+  </div>
+  {%- elif update_info and update_info.latest_version %}
+  <p class="text-xs text-success" role="status">omsync v{{ version }} is up to date.</p>
+  {%- else %}
+  <p class="text-xs text-secondary">Not checked yet.</p>
+  {%- endif %}
+  {%- if message %}
+  <p class="text-xs {{ 'text-destructive' if error else 'text-secondary' }}" role="{{ 'alert' if error else 'status' }}">{{ message }}</p>
+  {%- endif %}
+  <form class="flex items-center gap-2 pt-2 border-t border-divider" hx-post="/settings/about/updates-toggle" hx-trigger="change">
+    <label class="flex items-center gap-2 text-xs text-primary cursor-pointer">
+      <input type="checkbox" name="check_updates" value="true"{% if check_updates %} checked{% endif %}>
+      <span>Check GitHub for new releases automatically (once a day)</span>
+    </label>
+  </form>
+</section>
+{%- endmacro %}
+
+{% block frag_about_updates %}
+{{ about_updates(version, check_updates, update_info, dev_checkout, message, error) }}
+{% endblock %}

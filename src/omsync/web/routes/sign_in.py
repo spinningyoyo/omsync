@@ -93,6 +93,34 @@ def sign_out(request: Request) -> RedirectResponse:
     return response
 
 
+@router.post("/quit", response_class=HTMLResponse)
+def quit_server(request: Request) -> HTMLResponse:
+    """Gracefully stop the local omsync server (protected by session guard and Origin check)."""
+    state = request.app.state
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        state.sessions.delete(token)
+    server = getattr(state, "server", None)
+    if server is not None:
+        server.should_exit = True
+    html = (
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>omsync stopped</title>"
+        "<style>body{font-family:system-ui,-apple-system,sans-serif;display:grid;"
+        "place-items:center;min-height:100vh;margin:0;background:#f7f7f5;color:#1f2328}"
+        "main{max-width:24rem;text-align:center;padding:2rem}"
+        "h1{font-size:1.25rem;margin:0 0 .5rem}"
+        "p{color:#57606a;font-size:.925rem;margin:0;line-height:1.5}</style></head>"
+        "<body><main><h1>omsync has stopped</h1>"
+        "<p>You can close this tab. Reopen <strong>omsync</strong> from Applications or "
+        "Desktop whenever you're ready.</p></main></body></html>"
+    )
+    response = HTMLResponse(content=html)
+    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
+    return response
+
+
 def _render(
     request: Request,
     *,

@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Lint, format, and import layers
+        run: sh scripts/check.sh
+      - name: Test
+        run: uv run pytest -q
+      - name: Build release wheels
+        run: |
+          mkdir -p dist
+          uv build --wheel --out-dir dist .
+          python3 - <<'PY'
+          import subprocess, tomllib
+          from pathlib import Path
+
+          lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
+          pkg = next(p for p in lock["package"] if p["name"] == "omsync-nursery")
+          url, commit = pkg["source"]["git"].split("#")
+          repo_url = url.split("?")[0]
+          subprocess.run(
+              ["git", "clone", "--quiet", repo_url, "/tmp/omsync-nursery"],
+              check=True,
+          )
+          subprocess.run(
+              ["git", "-C", "/tmp/omsync-nursery", "checkout", "--quiet", commit],
+              check=True,
+          )
+          subprocess.run(
+              ["uv", "build", "--wheel", "--out-dir", "dist", "/tmp/omsync-nursery"],
+              check=True,
+          )
+          PY
+          (cd dist && sha256sum *.whl > sha256sums.txt)
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.whl dist/sha256sums.txt \
+            --title "omsync ${GITHUB_REF_NAME}" \
+            --generate-notes

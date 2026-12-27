@@ -12,10 +12,8 @@ RUN is the directory that launch prints. It holds run.json, the server's data an
 evidence/, which cleanup keeps.
 
 ledger mode serves the demo's made-up data as an ordinary ledger, so every page behaves as it does
-for the owner. Only the two systems outside omsync are stand-ins: the computer's owner check always
-passes, and Bitwarden is an in-memory vault whose master password is MASTER_PASSWORD. Sync is off,
-because a sync signs in to real banks and stores. demo mode runs `omsync serve --demo` itself, for
-the demo's own sign-in and Reset demo.
+for the owner, with the computer's owner check passing automatically. demo mode runs
+`omsync serve --demo` itself, for the demo's own sign-in and Reset demo.
 
 Nothing here reads or writes the owner's data directory or config file.
 """
@@ -37,7 +35,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 READY_TIMEOUT = 240
-SYNC_OFF = "Sync is off in verification runs: a sync signs in to real banks and stores."
 
 
 # Launch and cleanup
@@ -194,7 +191,6 @@ def _serve(run: Path, port: int) -> None:
     from omsync.core.settings import Settings
     from omsync.demo.build import build_demo
     from omsync.web.app import create_app
-    from omsync.web.sync_runner import SyncRefused
 
     class OwnerPasses:
         def confirm(self, reason: str) -> bool:
@@ -204,11 +200,6 @@ def _serve(run: Path, port: int) -> None:
     build_demo(data, today=date.today())
     settings = Settings(data_dir=data, host="127.0.0.1", port=port)
     app = create_app(settings, owner_check=OwnerPasses())
-
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise SyncRefused(SYNC_OFF)
-
-    app.state.sync_runner.start = refuse
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 

@@ -15,17 +15,20 @@ _ENV_NAMES: dict[str, str] = {
     "OMSYNC_HOST": "host",
     "OMSYNC_PORT": "port",
     "OMSYNC_EXTENSION_BROWSER_PROFILE": "extension_browser_profile",
+    "OMSYNC_CHECK_UPDATES": "check_updates",
 }
 _TOML_KEYS = (
     "data_dir",
     "host",
     "port",
     "extension_browser_profile",
+    "check_updates",
 )
 _WRITABLE_KEYS = (
     "data_dir",
     "port",
     "extension_browser_profile",
+    "check_updates",
 )
 
 # Which Chrome profile App-first extension sync opens: the user's normal Chrome profile or
@@ -48,6 +51,7 @@ class Settings:
     host: str = LOCAL_HOST
     port: int = 8765
     extension_browser_profile: str = "default"
+    check_updates: bool = True
     config_source: Path | None = field(default=None, compare=False)
 
     @property
@@ -69,6 +73,14 @@ class Settings:
     @property
     def extension_token_path(self) -> Path:
         return self.data_dir / "extension-token.json"
+
+    @property
+    def extension_dir(self) -> Path:
+        return self.data_dir / "extension"
+
+    @property
+    def update_cache_path(self) -> Path:
+        return self.data_dir / "update-check.json"
 
     @property
     def backups_dir(self) -> Path:
@@ -150,6 +162,15 @@ def _coerce(key: str, value: object) -> object:
         return str(value)
     if key == "extension_browser_profile":
         return str(value).strip().lower()
+    if key == "check_updates":
+        if isinstance(value, bool):
+            return value
+        cleaned = str(value).strip().lower()
+        if cleaned in {"true", "1", "yes", "on"}:
+            return True
+        if cleaned in {"false", "0", "no", "off"}:
+            return False
+        raise ValueError(f"{key} must be true or false, got {value!r}")
     if isinstance(value, bool) or not isinstance(value, int | str):
         raise ValueError(f"{key} must be an integer, got {value!r}")
     try:
@@ -205,5 +226,7 @@ def update_settings(updates: Mapping[str, str], config_path: Path | None = None)
 def _toml_value(key: str, value: object) -> str:
     if key == "port":
         return str(_coerce(key, value))
+    if key == "check_updates":
+        return "true" if _coerce(key, value) else "false"
     # A JSON string is a valid TOML basic string when non-ASCII characters stay unescaped.
     return json.dumps(str(value), ensure_ascii=False)

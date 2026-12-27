@@ -29,7 +29,11 @@ from omsync.web.accounts_panel import account_groups
 from omsync.web.deps import get_db
 from omsync.web.fragments import render_block
 from omsync.web.routes.extension_api import ExtensionOutcome
-from omsync.web.routes.settings_extension import extension_seen_label
+from omsync.web.routes.settings_extension import (
+    extension_compat_state,
+    extension_folder_path,
+    extension_seen_label,
+)
 from omsync.web.routes.settings_wizard import check_files
 from omsync.web.routes.shell import shell_context
 from omsync.web.settings_views import SETTINGS_NAV, ProviderCardView, providers_summary
@@ -88,6 +92,8 @@ def sync_page(request: Request, db: DbSession, tab: str = "banks") -> HTMLRespon
         extension_token=token_info(settings),
         extension_profile=settings.extension_browser_profile,
         extension_seen=extension_seen_label(request),
+        extension_compat=extension_compat_state(request),
+        extension_dir=extension_folder_path(request),
         latest_run_id=latest_run_id,
         tab=tab if tab in TABS else "banks",
     )

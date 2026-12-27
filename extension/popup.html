@@ -166,6 +166,16 @@
         </button>
       </header>
 
+      <div id="offline-strip" class="offline-strip hidden" role="status">
+        <span class="offline-strip__text">omsync isn't running. Open <strong>omsync</strong> from Applications / Desktop to sync.</span>
+        <button id="offline-strip-retry" class="btn-inline" type="button">Retry</button>
+      </div>
+
+      <div id="version-strip" class="version-strip hidden" role="status">
+        <span id="version-strip-text" class="version-strip__text"></span>
+        <button id="version-strip-action" class="btn-inline" type="button">Reload</button>
+      </div>
+
       <div id="rec-strip" class="rec-strip hidden">
         <span class="rec-strip__left">
           <span class="rec-dot" aria-hidden="true"></span>

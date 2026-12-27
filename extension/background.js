@@ -3,7 +3,13 @@
 // and automatic queue flush whenever the local omsync web app opens.
 
 import { getAdapterByKey, matchAdapterForUrl } from "./adapters/index.js";
-import { checkHealth, fetchConfig, uploadBankBatch, uploadReceiptBatch } from "./api.js";
+import {
+  checkHealth,
+  EXTENSION_PROTOCOL_VERSION,
+  fetchConfig,
+  uploadBankBatch,
+  uploadReceiptBatch,
+} from "./api.js";
 import {
   buildRedactedTrace,
   clearSavedCapture,
@@ -94,6 +100,77 @@ async function refreshConfigIfReachable() {
   return { reachable: false, paired: true, config: await getCachedConfig() };
 }
 
+function parseSemver(raw) {
+  const m = String(raw || "")
+    .trim()
+    .match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  if (!m) {
+    return null;
+  }
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function compareSemver(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) {
+      return a[i] < b[i] ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+function evaluateVersionStatus(config, extVersion) {
+  if (!config?.version) {
+    return { status: "ok", extVersion, serverVersion: "", message: "", action: "none" };
+  }
+  const serverVersion = String(config.version);
+  const serverProto = config.protocol_version;
+  if (typeof serverProto === "number" && serverProto !== EXTENSION_PROTOCOL_VERSION) {
+    return {
+      status: "incompatible",
+      extVersion,
+      serverVersion,
+      message: `Extension (v${extVersion}) does not match omsync (v${serverVersion}).`,
+      action: serverProto > EXTENSION_PROTOCOL_VERSION ? "reload" : "update_app",
+    };
+  }
+  const extParts = parseSemver(extVersion);
+  const srvParts = parseSemver(serverVersion);
+  const minParts = parseSemver(config.min_extension_version);
+  if (!extParts || !srvParts) {
+    return { status: "ok", extVersion, serverVersion, message: "", action: "none" };
+  }
+  if (minParts && compareSemver(extParts, minParts) < 0) {
+    return {
+      status: "incompatible",
+      extVersion,
+      serverVersion,
+      message: `Extension v${extVersion} is too old for omsync v${serverVersion}. Reload to update.`,
+      action: "reload",
+    };
+  }
+  const cmp = compareSemver(extParts, srvParts);
+  if (cmp < 0) {
+    return {
+      status: "stale",
+      extVersion,
+      serverVersion,
+      message: `Extension v${extVersion} is behind omsync v${serverVersion}.`,
+      action: "reload",
+    };
+  }
+  if (cmp > 0) {
+    return {
+      status: "stale",
+      extVersion,
+      serverVersion,
+      message: `omsync v${serverVersion} is behind extension v${extVersion}.`,
+      action: "update_app",
+    };
+  }
+  return { status: "ok", extVersion, serverVersion, message: "", action: "none" };
+}
+
 function providerMetaFromConfig(config, providerKey) {
   const provider = config?.providers?.find((p) => p.provider_key === providerKey);
   return {
@@ -151,9 +228,10 @@ async function flushPendingQueue() {
         ok: false,
         status: resp.status,
         rejected: isIdentityReject,
+        incompatible: resp.status === 426,
         detail: resp.detail,
       });
-      if (resp.status === 401 || resp.status === 409) {
+      if (resp.status === 401 || resp.status === 409 || resp.status === 426) {
         break;
       }
     }
@@ -452,6 +530,7 @@ async function getPopupState({ refresh = true } = {}) {
     theme,
     capture,
     version: chrome.runtime.getManifest().version,
+    versionStatus: evaluateVersionStatus(status.config, chrome.runtime.getManifest().version),
   };
 }
 
