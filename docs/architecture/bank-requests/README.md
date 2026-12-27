@@ -2,23 +2,23 @@
 
 ## Purpose
 
-A connector sends the request that the bank's download button sends. A direct request survives a
-page redesign. This page shows how to find that request and prove that it works. Each bank page
-gives the date of its last live test.
+An extension adapter sends the request that the bank's download button sends. A direct request
+survives a page redesign. This page shows how to find that request and prove that it works. Each
+bank page gives the date of its last live test.
 
 ## Context
 
 ```mermaid
 flowchart LR
-    Record[scripts/bank_record.py] --> Capture[Capture: temporary, private]
-    Capture --> Trace[scripts/bank_trace.py]
+    Capture[Extension tab capture or scripts/bank_record.py] --> Trace[scripts/bank_trace.py]
     Trace --> Finding[Bank page in this folder]
-    Finding --> Connector[Connector code]
+    Finding --> Adapter[extension/adapters/]
 ```
 
 | Bank | Token the download needs | Where it comes from |
 |---|---|---|
 | [Bank of America](boa.md) | None, only an account key | The account overview |
+| [CalCoast](calcoast.md) | `currentClaimToken` | Kony SDK / MobileFabric in page globals |
 | [Chase](chase.md) | `csrftoken` | A token endpoint |
 | [Citi](citi.md) | None, only the `client_id` cookie as a header | The session cookies |
 | [Fidelity Rewards](fidelity.md) | Bearer token | Browser session storage |
@@ -54,9 +54,9 @@ flowchart TD
   `NONE`.
 - **A success status is not proof.** A bank can send an error with status 200. Compare the bytes.
 - **Use only a test that can fail.** A narrow date range must return fewer rows.
-- **Keep secrets out of captures.** Use a temporary browser profile. Do not save sign-in or MFA
-  bodies. Print names and lengths, not values. Delete the capture after use. Send few replays,
-  because repeated failures can start the bank's fraud checks.
+- **Keep secrets out of captures.** Use the extension's redacted trace export (or a temporary
+  browser profile with `bank_record.py`). Do not save sign-in or MFA bodies. Delete captures after
+  use. Send few replays, because repeated failures can trigger fraud checks.
 
 ## Terms
 

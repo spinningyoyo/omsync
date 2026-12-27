@@ -38,9 +38,8 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    Bank[Institution and bank] --> Login[Vault login, when a vault is connected]
-    Login --> Accounts[Accounts to fetch]
-    Accounts --> Sync[Sync, then find files]
+    Bank[Institution and bank] --> Accounts[Accounts to fetch]
+    Accounts --> Sync[Sync with Chrome extension, then find files]
     Sync --> Map[Match statement accounts]
     Map --> Import[Preview and import]
 ```
@@ -49,28 +48,26 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Store[Amazon or Costco] --> Name[Name of the login]
-    Name --> Login[Vault login, when the store uses one]
-    Login --> Card[Store card on the Receipts tab]
+    Store[Amazon, Costco, eBay, or Walmart] --> Name[Name of the login]
+    Name --> Card[Store card on the Receipts tab]
 ```
 
 ## Design decisions
 
-- **Each setting has one location.** Machine settings are in `omsync.toml`. Tracked data is in the
-  database. The look on each device is in browser storage. For secrets, see [access](access.md).
-- **The vault is set where it is used, on the Data sync page.** It has no Settings page of its
-  own.
-- **Data sync has one tab for banks and one for stores.** Each provider is a card with Sync, Edit,
-  and Delete. Sync all is in the page header.
+- **Each setting has one location.** Machine settings (`data_dir`, `host`, `port`,
+  `extension_browser_profile`, `check_updates`) live in `omsync.toml`. Tracked data lives in the
+  database. Device preferences live in browser storage. The extension pairing hash lives in
+  `extension-token.json`.
+- **Extension setup lives in the Data sync header.** One popover manages the 4-state connection
+  status (not paired, waiting, connected, update needed), one-time pairing code, guided Chrome
+  install steps, and Chrome profile choice (`default` vs `omsync`).
+- **Data sync has one tab for banks and one for stores.** Each provider card shows live inline
+  handoff status while syncing and refreshes automatically when an extension-first sync completes.
 - **Privacy mode blurs amounts on the screen.** It is not access control. Exports are not blurred.
-- **Pages show only the last four digits of an account number.** The full number does not go to the
+- **Pages show only the last four digits of an account number.** Full numbers never go to the
   browser. Account mapping uses short-lived tokens.
-- **The sign-in art is in a separate repository, `omsync-nursery`.** Art changes do not appear in
-  the omsync history. Only a contract change touches both repositories.
-- **The garden around a scene is also in `omsync-nursery`.** The garden is the scene picker, the
-  elephant that waters the scene, the saved growth, and day and night. Other apps show the same
-  garden. omsync keeps only its own parts: its storage keys, its words, the elephant's trunk tip,
-  and the layout of its pages.
+- **The sign-in art and garden live in `omsync-nursery`.** Art changes stay in that repository;
+  only a contract change touches both repositories.
 
 ## Terms
 

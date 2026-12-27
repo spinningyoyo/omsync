@@ -2,24 +2,25 @@
 
 ## Purpose
 
-A downloader sends the request that the vendor website sends. A direct request survives a page
-redesign. This page shows how to find that request and prove that it works. Each vendor page gives
-the date of its last live test.
+An extension adapter sends the request that the store website sends. A direct request survives a
+page redesign. This page shows how to find that request and prove that it works. Each vendor page
+gives the date of its last live test.
 
 ## Context
 
 ```mermaid
 flowchart LR
-    Record[scripts/bank_record.py] --> Capture[Capture: temporary, private]
-    Capture --> Trace[scripts/bank_trace.py]
+    Capture[Extension tab capture or scripts/bank_record.py] --> Trace[scripts/bank_trace.py]
     Trace --> Finding[Vendor page in this folder]
-    Finding --> Downloader[Downloader code]
+    Finding --> Adapter[extension/adapters/]
 ```
 
-| Vendor | Token the download needs | Where it comes from |
+| Vendor | Token or session signal | Where it comes from |
 |---|---|---|
 | [Amazon](amazon.md) | `x-amzn-upx-token` | Page props (`__NEXT_DATA__`) on transactions page |
-| [Costco](costco.md) | Bearer token (`idToken`) and `clientID` | Browser local storage |
+| [Costco](costco.md) | Bearer token (`idToken`) and `clientID` | Browser local or session storage |
+| [eBay](ebay.md) | Browser session cookies | Signed-in `ebay.com` tab |
+| [Walmart](walmart.md) | Browser session cookies + `userAppVersion` | Signed-in `walmart.com` tab (`MAIN` world, zero CDP) |
 
 ## Flow
 
@@ -46,12 +47,13 @@ flowchart TD
 
 ## Design decisions
 
-- **Run requests inside the authenticated tab.** Protection scripts such as Kasada or AWS WAF attach headers
-  and cookies to requests that start from the page. Direct requests from outside the browser fail.
+- **Run requests inside the signed-in tab (`MAIN` world).** Protection scripts such as PerimeterX,
+  Kasada, and AWS WAF attach headers and cookies to requests started from the page. Direct requests
+  from outside the browser or with remote debugging attached fail.
 - **Find a value by its content, not its name.** Names change between site releases. Search local
   storage, session storage, and page scripts for the value itself.
-- **Keep secrets out of captures.** Use a temporary browser profile. Do not save sign-in bodies.
-  Print names and lengths, not values. Delete the capture after use.
+- **Keep secrets out of captures.** Use the extension's redacted trace export (or a temporary
+  browser profile). Do not save sign-in bodies. Delete captures after use.
 
 ## Terms
 

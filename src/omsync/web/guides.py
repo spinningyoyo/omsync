@@ -43,10 +43,10 @@ GUIDES: tuple[Guide, ...] = (
     ),
     Guide(
         "statements",
-        "Statements and bank sync",
-        "The banks, where files go, and rows that need review.",
+        "Data sync and statements",
+        "Chrome extension sync, supported banks and stores, drop folders, and rows to review.",
         "file-up",
-        1,
+        2,
         START,
     ),
     Guide(

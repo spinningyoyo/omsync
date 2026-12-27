@@ -2,30 +2,38 @@
 {% from "guides/parts.html" import section, figure, try_it with context %}
 
 {% set sections = [
-  ("sync", "Bank sync"),
+  ("extension", "Chrome extension"),
+  ("sync", "Syncing banks and stores"),
   ("files", "Statement files"),
   ("review", "Needs review"),
 ] %}
 
 {% block guide_body %}
-{% call section("sync", "Bank sync") %}
+{% call section("extension", "Chrome extension") %}
 <ul class="guide-list">
-  <li>Banks: Bank of America, Chase, Citi, and Fidelity Rewards.</li>
-  <li>Open <strong>Settings → Data sync → Add bank</strong>. Choose the bank and the accounts.</li>
-  <li>A sync opens Chrome. Sign in to the bank there, then select <strong>I have signed in</strong>. Keep the window open until the sync ends.</li>
-  <li>With Bitwarden, omsync types the login for you. Connect it with the <strong>No vault</strong> button on Data sync. omsync never keeps the password.</li>
-  <li>When the bank asks for a code or an approval in its app, omsync asks you on the page.</li>
+  <li>omsync syncs through a Chrome extension in your own browser, so you sign in normally with any password manager and complete any bank or store verification yourself.</li>
+  <li>Open <strong>Settings → Data sync → Extension</strong> and follow the 3-step setup to load the bundled extension folder in Chrome once and paste your one-time pairing code.</li>
+  <li>After an omsync update, if the extension shows an update banner, click <strong>Reload</strong> in the extension popup to pick up the newest adapters while keeping your pairing.</li>
   <li>The demo cannot sync.</li>
 </ul>
 {{ figure("statements-bank-sync", "The Data sync page in the demo: a notice that sync is off, then each bank's accounts marked Not synced.", "In the demo, no bank is set up yet.") }}
 {{ try_it("/settings/sync", "Open Data sync") }}
 {% endcall %}
 
+{% call section("sync", "Syncing banks and stores") %}
+<ul class="guide-list">
+  <li><strong>Banks:</strong> Bank of America, California Coast Credit Union, Chase, Citi, Fidelity Rewards, and Wealthfront.</li>
+  <li><strong>Stores:</strong> Amazon, Costco (warehouse and online orders), eBay, and Walmart.</li>
+  <li>Open <strong>Settings → Data sync</strong> and add a bank or store. To sync, click <strong>Sync</strong> on its card (or browse to the bank or store tab yourself), sign in, and click <strong>Sync</strong> in the omsync Chrome extension.</li>
+  <li>Each provider remembers its signed-in account fingerprint, so multi-login stores route to the right login and never mix accounts.</li>
+  <li>If omsync is closed when you sync in Chrome, the extension queues the files locally and imports them automatically the next time omsync opens.</li>
+</ul>
+{% endcall %}
+
 {% call section("files", "Statement files") %}
 <ul class="guide-list">
-  <li>omsync reads OFX and QFX files, and Bank of America CSV files.</li>
-  <li>Put each file in the bank's folder in your data folder, such as <code>statements/CHASE</code>. <strong>Add bank</strong> imports the files that are already there.</li>
-  <li>A Bank of America CSV goes in a folder named for the account's last four digits, such as <code>statements/BOA/4821</code>.</li>
+  <li>omsync reads OFX and QFX files, Wealthfront CSV files, and Bank of America CSV files.</li>
+  <li>For manual drop-folder imports, put each file in the bank's folder inside your data directory, such as <code>statements/CHASE</code>. A Bank of America CSV goes in a folder named for the account's last four digits, such as <code>statements/BOA/4821</code>.</li>
   <li>Files that overlap are fine. omsync never counts a transaction twice.</li>
   <li>You can undo each file's import on its own.</li>
 </ul>

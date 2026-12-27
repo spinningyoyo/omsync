@@ -50,12 +50,10 @@ Check these rules by hand:
 - Bulk financial writes go through `omsync.core.batches`.
 - A matching change keeps ambiguity handling, money conservation, and correct reruns after a
   partial apply.
-- A master password is not stored, logged, shown in an error, or passed as an argument. A secret
-  goes only into the environment of the child process that needs it.
+- Extension tokens are hashed with SHA-256 on disk (`0600`) and never logged or shown in errors.
 - A comment explains a local detail of the code. It does not restate the design, tell history, or
   link to docs.
-- Tests use synthetic data in `tmp_path`. They fake external binaries such as `bw` through
-  `shutil.which`. Related cases are parametrized.
+- Tests use synthetic data in `tmp_path`. Related cases are parametrized.
 - A behavior change updates its architecture page when the owner approves the documentation
   work.
 
@@ -69,8 +67,8 @@ uv run playwright install chromium    # once: the browser tests need it
 uv run pytest -q
 uv run pytest -m browser              # browser journeys, about 90 seconds: run after a page change
 eval "$(sh scripts/dev-data.sh | tail -n 1)"   # disposable data seeded from tests/fixtures
-uv run omsync serve --demo            # needs no credentials
-uv run omsync serve                   # sign-in needs the owner's Bitwarden account
+uv run omsync serve --demo            # needs no ledger
+uv run omsync serve                   # sign-in uses the computer's owner check
 bash scripts/build-css.sh             # after you change template classes
 ```
 

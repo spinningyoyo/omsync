@@ -54,13 +54,14 @@ flowchart TD
   nothing.
 - **Preferences are not batches.** Theme, layout, and joint share save directly.
 - **A backup contains the statement files.** Without them, the database cannot show where a
-  transaction came from. A backup does not contain credentials, vault state, browser sessions,
-  exports, logs, or other backups.
+  transaction came from. A backup does not contain credentials, the extension pairing token, the
+  synced extension bundle, browser sessions, exports, logs, or other backups.
 - **Backups are not encrypted.** Keep them on protected storage. Restore only your own backups.
 - **A restore replaces all data.** It does not merge. omsync first makes a backup of the current
   data. A restore writes the config file only if no config file exists.
-- **A lock refuses a second operation.** The operation does not wait. The sync lock covers sync,
-  receipt download, backup, and restore. The serve lock covers the server and restore.
+- **A lock refuses a second operation.** The operation does not wait. The sync lock covers
+  extension ingests, folder syncs, backup, restore, and self-update. The serve lock covers the
+  server, restore, and self-update.
 
 ## Terms
 
