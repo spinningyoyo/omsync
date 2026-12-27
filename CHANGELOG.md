@@ -8,6 +8,39 @@ numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
+### Added
+
+- A Chrome extension for syncing banks and stores from your own browser, paired with a one-time
+  code on Data sync.
+- Bank sync for California Coast Credit Union.
+- Store sync for Walmart orders and in-store purchases.
+- Costco.com online order receipts alongside warehouse receipts.
+- Account identity checks that match the signed-in login and block cross-account uploads.
+- One-step macOS and Windows installers with desktop launchers, `omsync update`, and in-app update
+  and extension-version checks.
+- A Categories shortcut in the sidebar.
+- Date sorting and a last-page button on the Transactions page.
+
+### Changed
+
+- Bank and store syncing now runs through the Chrome extension instead of automated browser
+  windows.
+- Linked receipts open in a new tab from the Transactions page.
+- Provider cards on Data sync update live when the extension finishes a sync.
+
+### Fixed
+
+- Pending Bank of America card rows are skipped during import, and OFX accounts can match by their
+  last four digits.
+- The date-between filter on the Transactions page.
+
+### Removed
+
+- Automated browser connectors, `omsync sync --all`, and `omsync receipts fetch`.
+- Bitwarden vault integration and its settings (`vault`, `email`, `vault_idle_minutes`).
+
 ## [0.2.1] - 2026-11-25
 
 ### Added
@@ -69,7 +102,8 @@ numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Reports, account pages, backup and restore.
 - Sign-in scenes from the `omsync-nursery` package.
 
-[Unreleased]: https://github.com/spinningyoyo/omsync/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/spinningyoyo/omsync/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/spinningyoyo/omsync/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/spinningyoyo/omsync/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/spinningyoyo/omsync/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/spinningyoyo/omsync/releases/tag/v0.1.0
