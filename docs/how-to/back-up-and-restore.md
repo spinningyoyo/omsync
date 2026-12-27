@@ -84,20 +84,13 @@ and receipt files are present. The scratch directory stays for inspection. Remov
 directory when you finish. Never use the real data directory in the cleanup. An empty destination
 needs no pre-restore archive, because it holds no financial data to save.
 
-## Restore onto another Mac
+## Restore onto another computer
 
 1. Install omsync.
 2. Restore the archive into the data directory that you want.
 3. Keep or create the machine config for that destination. Do not assume the archived paths suit
-   the new Mac.
-4. Run `uv run omsync doctor`.
-5. If you use Bitwarden, enter the API credentials at the secret prompts, then connect the vault on
-   the Data sync page:
-
-```sh
-uv run keyring set omsync bitwarden-client-id
-uv run keyring set omsync bitwarden-client-secret
-```
-
-Sign in to the institution and Costco websites again in the dedicated browser profile. The archive does not carry those sessions. A backup never holds your
-master password.
+   the new computer.
+4. Run `omsync doctor`.
+5. Start omsync, open **Settings → Data sync → Extension**, load the synced extension folder in
+   Chrome, and generate a new pairing code. Backups never include `extension-token.json` or browser
+   sessions.

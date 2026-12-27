@@ -3,41 +3,29 @@
 ## Purpose
 
 Chase downloads need a CSRF token from a token endpoint. Personal and Business use the same
-downloads and separate logins, so each has its own connector. Last validated live: 2026-11-07,
-and the Business sign-in with a text code on 2026-11-13. Not tested live: a declined or expired
-app approval.
+downloads and separate logins, so each has its own provider key. Last validated live: 2026-11-07
+(Personal) and 2026-11-13 (Business).
 
 ## Context
 
-The sign-in signal is the account list. It answers `401` before sign-in, also while an identity
-check is on screen. It answers `200` after sign-in. Cookies are not a signal: the password step
-sets session cookies while the check is still on screen.
+You sign in to Chase normally in Chrome, completing any code or app approval yourself. Once signed
+in, the extension adapter requests the account list and statement files from inside the Chase tab:
 
-```mermaid
-flowchart LR
-    Options[Choose a method] -->|Code| Code[Enter the code]
-    Options -->|App| QR[Show the QR]
-    QR --> Approve[Approve in the app]
-    Code --> Dashboard[Dashboard]
-    Approve --> Dashboard
-```
-
-- **Personal:** Chase offers a code or an approval in the Chase app. For the app, the page shows a
-  QR. You scan it and approve on your phone. The page then signs in by itself.
-- **Business:** the same screens. The code has 8 digits and arrives by text or call.
+- **Signed in:** the download account list answers `200`.
+- **Signed out:** the account list answers `401`.
 
 ## Flow
 
 ```mermaid
 sequenceDiagram
-    participant C as Connector
+    participant A as Extension adapter
     participant B as Chase
-    C->>B: POST the download account list
-    B-->>C: Each account's ID, last four, and type
-    C->>B: POST the token endpoint
-    B-->>C: csrfToken, the same for the whole session
-    C->>B: Checking: POST ID, dates, token. Card: GET ID, dates, token
-    B-->>C: QFX
+    A->>B: POST the download account list
+    B-->>A: Each account's ID, last four, and type
+    A->>B: POST the token endpoint
+    B-->>A: csrfToken, the same for the whole session
+    A->>B: Checking: POST ID, dates, token. Card: GET ID, dates, token
+    B-->>A: QFX
 ```
 
 ## Design decisions

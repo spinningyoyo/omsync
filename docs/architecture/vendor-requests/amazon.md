@@ -55,9 +55,9 @@ sequenceDiagram
   `receipts/AMAZON/<login>/<year>/<order_id>.json`.
 - **Skip orders already on disk.** The downloader does not write an order again when it has no new
   charge or refund. An order on disk keeps its items, so it needs no invoice request.
-- **Send requests from the page.** `fetch` in `execute_async_script` inherits the browser's TLS
-  fingerprint, AWS WAF cookies, and session cookies. Direct requests from outside the browser
-  fail with HTTP 403 Forbidden.
+- **Send requests from the page.** Same-origin `fetch` inside the extension's `MAIN`-world tab
+  script inherits the browser's TLS fingerprint, AWS WAF cookies, and session cookies. Direct
+  requests from outside the browser fail with HTTP 403 Forbidden.
 - **Exact card charges make split-charge searches rare.** The `get-transactions` API gives each
   card charge, the last four digits of its card, and each refund with its order ID. omsync
   searches for transactions that add up to the total only when no transaction has a stated charge.
