@@ -162,7 +162,7 @@ class CostcoVendor(BaseVendor):
             (index, tender) for index, tender in enumerate(receipt.tenders) if tender.kind == "card"
         ]
         if not cards:
-            return _insufficient("paid without a card")
+            return ChargeResult("no_card", reason="paid without a card")
 
         if receipt.receipt_id.startswith(ONLINE_PREFIX) or receipt.ship_dates:
             latest = max((receipt.purchased_on, *receipt.ship_dates))

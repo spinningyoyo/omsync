@@ -51,7 +51,7 @@ def test_the_preview_changes_nothing(ready: Ledger) -> None:
 
     preview = ready.cli("receipts", "run", "amazon")
 
-    assert "will apply: 5" in preview.output
+    assert "will apply: 6" in preview.output
     assert "Preview only: nothing was written" in preview.output
     assert (ready.count("link"), ready.count("split"), ready.count("batch")) == before
 
@@ -65,8 +65,8 @@ def test_apply_explains_charges_without_changing_money_and_undo_puts_it_back(
 
     applied = ready.cli("receipts", "run", "amazon", "--apply")
 
-    assert "Applied 5 charges as batch" in applied.output
-    assert ready.count("link") == 5
+    assert "Applied 6 charges as batch" in applied.output
+    assert ready.count("link") == 6
     assert ready.total_cents() == total
     assert amounts(ready) == before
     # A charge with items in two categories is split, and its parts add up to the charge.
@@ -79,16 +79,16 @@ def test_apply_explains_charges_without_changing_money_and_undo_puts_it_back(
     assert ready.query(
         'SELECT COUNT(*) FROM "transaction" WHERE category_id IS NOT NULL AND amount_cents < 0'
     ) == [(2,)]
-    # What the receipts could not prove is left for review, unlinked and uncategorized.
+    # What the receipts could not match is left for review, unlinked and uncategorized.
     unlinked = ready.query(
         'SELECT amount_cents FROM "transaction" t WHERE NOT EXISTS (SELECT 1 FROM link l '
         "WHERE t.id IN (l.from_transaction_id, l.to_transaction_id)) ORDER BY amount_cents"
     )
-    assert unlinked == [(-300,), (700,)]
+    assert unlinked == [(700,)]
 
     again = ready.cli("receipts", "run", "amazon", "--apply")
     assert "Nothing to apply." in again.output
-    assert ready.count("link") == 5
+    assert ready.count("link") == 6
 
     batch = ready.query("SELECT id FROM batch WHERE kind LIKE 'receipt%' ORDER BY id DESC")[0][0]
     ready.cli("batches", "undo", batch)

@@ -20,7 +20,13 @@ from omsync.ledger.links import LinkKind
 from omsync.ledger.register import keep_category
 from omsync.ledger.sources import Account
 from omsync.ledger.transactions import Transaction
-from omsync.receipts.service import apply_digest, apply_report, registered_vendors, run_vendor
+from omsync.receipts.service import (
+    apply_digest,
+    apply_report,
+    link_unknown_payer,
+    registered_vendors,
+    run_vendor,
+)
 from omsync.reconcile.decisions import (
     MANUAL_KINDS,
     NothingChanged,
@@ -242,6 +248,51 @@ def apply_receipts(
             request, db, start_date, end_date, tab=tab, notice="No receipt charge would change."
         )
     label = f"Applied {report.to_apply} {vendor_key.title()} receipt charge(s)"
+    return _region(
+        request, db, start_date, end_date, tab=tab, toast=_toast(batch, {"label": label})
+    )
+
+
+@router.post("/reconcile/receipts/{vendor_key}/link", response_class=HTMLResponse)
+def link_receipt_candidate(
+    request: Request,
+    db: DbSession,
+    vendor_key: str,
+    receipt_key: Annotated[str, Form()],
+    transaction_id: Annotated[int, Form()],
+    start: Annotated[str, Form()] = "",
+    end: Annotated[str, Form()] = "",
+    idempotency_key: Annotated[str, Form()] = "",
+    tab: Annotated[str, Form()] = "",
+) -> HTMLResponse:
+    """Link an unknown-card receipt to its confirmed candidate transaction."""
+    if vendor_key not in {vendor.key for vendor in registered_vendors()}:
+        raise HTTPException(status_code=404, detail="No such receipt vendor")
+    try:
+        start_date, end_date = parse_range(start, end, date.today())
+    except RangeError as exc:
+        return _notice(request, str(exc), 422)
+    key = idempotency_key or uuid4().hex
+    replay = applied_batch_for_key(db, key)
+    if replay is not None:
+        return _region(
+            request, db, start_date, end_date, tab=tab, toast=_toast(replay, replay.summary)
+        )
+    try:
+        batch = link_unknown_payer(
+            db,
+            request.app.state.settings,
+            vendor_key,
+            receipt_key=receipt_key,
+            transaction_id=transaction_id,
+            today=date.today(),
+            idempotency_key=key,
+        )
+    except StalePreview:
+        return _stale(request, start_date, end_date)
+    except BatchError as exc:
+        return _region(request, db, start_date, end_date, tab=tab, notice=str(exc), status=422)
+    label = f"Linked {vendor_key.title()} receipt"
     return _region(
         request, db, start_date, end_date, tab=tab, toast=_toast(batch, {"label": label})
     )

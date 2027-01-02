@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from omsync.ledger.categorize import payee_match_text
 from omsync.ledger.links import Link, LinkKind
-from omsync.ledger.models import Account, AccountAlias, Transaction
+from omsync.ledger.models import Account, AccountAlias, CategoryOrigin, Split, Transaction
 from omsync.ledger.sources import has_number
 from omsync.receipts.model import (
     Charge,
@@ -46,6 +46,7 @@ class MatchStatus(StrEnum):
     ambiguous = "ambiguous"
     unmatched = "unmatched"
     unknown_payer = "unknown_payer"
+    no_card = "no_card"
     insufficient = "insufficient"
     paid_elsewhere = "paid_elsewhere"
 
@@ -143,6 +144,10 @@ def _result_outcomes(
 ) -> list[MatchOutcome]:
     if result.kind == "needs_transactions":
         result = _infer(session, vendor, receipt, today)
+    if result.kind == "no_card":
+        reason = result.reason or "paid without a card"
+        ref = receipt_ref(receipt.vendor_key, receipt.receipt_id)
+        return [MatchOutcome(MatchStatus.no_card, receipt, ref, None, reason=reason)]
     if result.kind == "insufficient" or not result.charges:
         reason = result.reason or "the receipt states no charges"
         ref = receipt_ref(receipt.vendor_key, receipt.receipt_id)
@@ -177,27 +182,7 @@ def _match_charge(
         select(Link).where(Link.kind == LinkKind.receipt, Link.receipt_key == ref)
     ).first()
     if link is not None:
-        if link.evidence.get("revision") != receipt.revision:
-            return MatchOutcome(
-                MatchStatus.changed_since_applied,
-                receipt,
-                ref,
-                charge,
-                link.to_transaction_id,
-                reason="the receipt changed after it was applied",
-            )
-        if charge.transaction_id is not None and link.to_transaction_id != charge.transaction_id:
-            return MatchOutcome(
-                MatchStatus.changed_since_applied,
-                receipt,
-                ref,
-                charge,
-                link.to_transaction_id,
-                reason="this charge now comes from a different transaction than the one applied",
-            )
-        return MatchOutcome(
-            MatchStatus.already_applied, receipt, ref, charge, link.to_transaction_id
-        )
+        return _existing_link_outcome(session, receipt, charge, link)
 
     if charge.card_last4 is not None and not _workspace_has_last4(session, charge.card_last4):
         return MatchOutcome(
@@ -238,6 +223,60 @@ def _match_charge(
             reason="more than one transaction fits this charge equally well",
         )
     return MatchOutcome(MatchStatus.matched, receipt, ref, charge, transaction_id=best[0].id)
+
+
+def _existing_link_outcome(
+    session: Session, receipt: Receipt, charge: Charge, link: Link
+) -> MatchOutcome:
+    """Outcome for a charge that already has a receipt link.
+
+    A link whose transaction still matches stays eligible for apply while the transaction awaits
+    receipt categorization or the receipt has a newer revision. If the linked transaction is gone,
+    its amount no longer matches, or inference points elsewhere, it goes to review.
+    """
+    ref = charge.receipt_key
+    if charge.transaction_id is not None and link.to_transaction_id != charge.transaction_id:
+        return MatchOutcome(
+            MatchStatus.changed_since_applied,
+            receipt,
+            ref,
+            charge,
+            link.to_transaction_id,
+            reason="this charge now comes from a different transaction than the one applied",
+        )
+    tx = (
+        None if link.to_transaction_id is None else session.get(Transaction, link.to_transaction_id)
+    )
+    if tx is None:
+        return MatchOutcome(
+            MatchStatus.changed_since_applied,
+            receipt,
+            ref,
+            charge,
+            link.to_transaction_id,
+            reason="the linked transaction no longer exists",
+        )
+    if tx.amount_cents != charge.amount_cents:
+        return MatchOutcome(
+            MatchStatus.changed_since_applied,
+            receipt,
+            ref,
+            charge,
+            tx.id,
+            reason="the receipt charge amount changed after it was applied",
+        )
+    revision_changed = link.evidence.get("revision") != receipt.revision
+    split_origins = session.scalars(
+        select(Split.category_origin).where(Split.transaction_id == tx.id)
+    ).all()
+    origins = {CategoryOrigin(tx.category_origin)} | {CategoryOrigin(o) for o in split_origins}
+    no_item_breakdown = not receipt.items and not (receipt.is_refund and receipt.refund_of)
+    categorized = (
+        CategoryOrigin.receipt in origins or CategoryOrigin.manual in origins or no_item_breakdown
+    )
+    if revision_changed or not categorized:
+        return MatchOutcome(MatchStatus.matched, receipt, ref, charge, tx.id)
+    return MatchOutcome(MatchStatus.already_applied, receipt, ref, charge, tx.id)
 
 
 def _unknown_payer(

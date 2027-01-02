@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Literal
 
-ChargeKind = Literal["observed", "needs_transactions", "insufficient"]
+ChargeKind = Literal["observed", "needs_transactions", "no_card", "insufficient"]
 
 
 @dataclass(frozen=True)
@@ -103,7 +103,9 @@ class ChargeResult:
 
     "observed" means the charges are known: stated by the receipt, or inferred by
     infer_charges (see Charge.observed). "needs_transactions" asks the engine to gather
-    candidate transactions and call infer_charges. "insufficient" carries a reason for review.
+    candidate transactions and call infer_charges. "no_card" means the receipt was paid without a
+    card (gift card, shop card, rebate, or cash) so no card transaction is expected.
+    "insufficient" carries a reason for review.
 
     infer_if_unmatched asks for infer_charges when none of the charges above has a candidate
     transaction at all. The stated charge is tried first, so a receipt it explains keeps its key.

@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from omsync.core import money
 from omsync.core.batch_models import Batch
-from omsync.core.batches import preview_digest
+from omsync.core.batches import BatchError, preview_digest
 from omsync.core.settings import Settings
 from omsync.ledger.models import CategoryOrigin, Provider, ProviderKind, Split, Transaction
 from omsync.receipts.apply import (
@@ -87,6 +87,8 @@ class ReviewLine:
     advice: str = ""
     candidate_ids: tuple[int, ...] = ()
     keepable: bool = False
+    receipt_key: str = ""
+    linkable: bool = False
 
 
 @dataclass(frozen=True)
@@ -217,6 +219,44 @@ def apply_after_keyword(
     return apply_receipts(session, plan, idempotency_key=f"receipts-after-keyword:{triggered_by}")
 
 
+def link_unknown_payer(
+    session: Session,
+    settings: Settings,
+    vendor_key: str,
+    *,
+    receipt_key: str,
+    transaction_id: int,
+    today: date,
+    idempotency_key: str,
+) -> Batch:
+    """Confirm and link one unknown-payer receipt charge to one of its candidate transactions."""
+    report = run_vendor(session, settings, vendor_key, today=today)
+    if report.match is None:
+        raise BatchError("no receipts were matched for this vendor")
+    outcome = next(
+        (
+            o
+            for o in report.match.outcomes
+            if o.receipt_key == receipt_key and o.status is MatchStatus.unknown_payer
+        ),
+        None,
+    )
+    if outcome is None or outcome.charge is None:
+        raise BatchError("that receipt is no longer waiting for a card confirmation")
+    if transaction_id not in outcome.candidate_ids:
+        raise BatchError("that transaction is not a candidate for this receipt")
+    confirmed = replace(
+        outcome,
+        status=MatchStatus.matched,
+        transaction_id=transaction_id,
+        candidate_ids=(),
+        reason=None,
+    )
+    single_report = MatchReport(vendor_key, today, (confirmed,))
+    plan = plan_apply(session, single_report, keyword_categories(session, vendor_key))
+    return apply_receipts(session, plan, idempotency_key=idempotency_key)
+
+
 def _in_period(
     session: Session, report: MatchReport, start: date | None, end: date | None
 ) -> tuple[MatchReport, int]:
@@ -289,8 +329,9 @@ def _advice(session: Session, status: MatchStatus, outcome: MatchOutcome) -> dic
                 "action": ReviewAction.check,
                 "candidate_ids": candidates,
                 "keepable": keepable,
+                "linkable": status is MatchStatus.unknown_payer,
                 "advice": "The receipt names no card, but one transaction of yours fits. If it is "
-                "this one, check its category, and keep it or change it."
+                "this one, link it, or check its category."
                 if status is MatchStatus.unknown_payer
                 else "One transaction of yours fits. Check its category.",
             }
@@ -376,6 +417,7 @@ def _line(kind: str, outcome: MatchOutcome, reason: str) -> ReviewLine:
         receipt_id=receipt.receipt_id,
         account=receipt.account,
         reason=reason,
+        receipt_key=outcome.receipt_key,
     )
 
 

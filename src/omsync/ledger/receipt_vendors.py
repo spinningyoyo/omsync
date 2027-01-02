@@ -18,6 +18,7 @@ from omsync.ledger.categories import Category
 from omsync.ledger.preferences import get_pref, set_pref
 
 P2P_PAYEES = ("zelle", "venmo", "paypal", "cash app", "cashapp")
+EBAY_P2P_PAYEES = ("zelle", "venmo", "cash app", "cashapp")
 
 
 @dataclass(frozen=True)
@@ -38,8 +39,10 @@ class VendorTerms:
 
 
 def is_amazon_payee(payee: str) -> bool:
-    lowered = payee.lower()
-    return "amazon" in lowered or "amzn" in lowered
+    lowered = (payee or "").lower()
+    if any(keyword in lowered for keyword in P2P_PAYEES):
+        return False
+    return "amazon" in lowered or "amzn" in lowered or "amz*" in lowered
 
 
 def is_costco_payee(payee: str) -> bool:
@@ -52,6 +55,8 @@ def is_costco_payee(payee: str) -> bool:
 
 def is_ebay_payee(payee: str) -> bool:
     lowered = (payee or "").lower()
+    if any(keyword in lowered for keyword in EBAY_P2P_PAYEES):
+        return False
     return "ebay" in lowered
 
 

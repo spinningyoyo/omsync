@@ -178,9 +178,9 @@ def test_run_with_apply_writes_one_batch_and_a_second_run_applies_nothing(ready:
     applied = run("receipts", "run", "amazon", "--apply")
 
     assert applied.exit_code == 0, applied.output
-    assert "Applied 5 charges as batch 1. Undo with: omsync batches undo 1" in applied.output
+    assert "Applied 6 charges as batch 1. Undo with: omsync batches undo 1" in applied.output
     assert scalar(ready, "SELECT COUNT(*) FROM batch") == 1
-    assert scalar(ready, "SELECT COUNT(*) FROM link") == 5
+    assert scalar(ready, "SELECT COUNT(*) FROM link") == 6
 
     again = run("receipts", "run", "amazon", "--apply")
 
@@ -228,9 +228,10 @@ def test_a_partly_applied_split_order_finishes_on_a_later_run(database: Path) ->
     first = run("receipts", "run", "amazon", "--apply")
 
     assert first.exit_code == 0, first.output
-    assert "Applied 1 charges as batch 1." in first.output
+    assert "Applied 2 charges as batch 1." in first.output
     assert "need a category first" in first.output
-    assert scalar(database, "SELECT COUNT(*) FROM link") == 1
+    assert scalar(database, "SELECT COUNT(*) FROM link") == 2
+    assert category_of_amount(database, -900) is None
 
     add_keyword(database, "Lamp", "Household")
     second = run("receipts", "run", "amazon", "--apply")

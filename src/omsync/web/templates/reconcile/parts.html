@@ -192,8 +192,14 @@
                 {{ link_button("Add keyword", href=row.keyword_href, variant="primary", size="sm") }}
                 {%- else %}
                 {{ link_button("Open transaction" if row.action == "check" else "Open transactions", href=row.candidates_href, variant="outline", size="sm") }}
+                {%- if row.link_candidate_id and row.receipt_key %}
+                {{ button("Link to transaction", variant="primary", size="sm", attrs={
+                  "hx-post": "/reconcile/receipts/" ~ vendor.key ~ "/link",
+                  "hx-vals": {"start": start, "end": end, "receipt_key": row.receipt_key, "transaction_id": row.link_candidate_id}|tojson|forceescape,
+                }) }}
+                {%- endif %}
                 {%- if row.candidate_id %}
-                {{ button("Keep category", variant="primary", size="sm", attrs={
+                {{ button("Keep category", variant="outline" if row.link_candidate_id else "primary", size="sm", attrs={
                   "hx-post": "/reconcile/keep",
                   "hx-vals": {"start": start, "end": end, "transaction_id": row.candidate_id}|tojson|forceescape,
                 }) }}

@@ -468,6 +468,8 @@ class ReviewRow:
     advice: str = ""
     candidates_href: str = ""
     candidate_id: int | None = None  # the one transaction Keep category keeps
+    receipt_key: str = ""
+    link_candidate_id: int | None = None
     keyword_href: str = ""
 
     @property
@@ -493,6 +495,10 @@ def vendor_view(
             advice=line.advice or line.text,
             candidates_href=pair_href(*line.candidate_ids) if line.candidate_ids else "",
             candidate_id=line.candidate_ids[0] if line.keepable else None,
+            receipt_key=line.receipt_key,
+            link_candidate_id=line.candidate_ids[0]
+            if line.linkable and line.candidate_ids
+            else None,
             keyword_href="/settings/categories?"
             + urlencode({"tab": "triage", "source": report.vendor_key}),
         )
