@@ -11,7 +11,7 @@ Files: the sync saves one JSON file per order, <provider folder>/<year>/<order I
 
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -63,13 +63,14 @@ class EbayVendor(BaseVendor):
     def charges(self, receipt: Receipt) -> ChargeResult:
         start = receipt.purchased_on - timedelta(days=OBSERVED_BEFORE_DAYS)
         end = receipt.purchased_on + timedelta(days=OBSERVED_AFTER_DAYS)
+        sign = 1 if receipt.is_refund else -1
 
         cards = [t for t in receipt.tenders if t.kind == "card" and t.amount_cents and t.last4]
         if cards:
             charges = tuple(
                 Charge(
                     receipt_key=charge_key(VENDOR_KEY, receipt.receipt_id, idx),
-                    amount_cents=-t.amount_cents,
+                    amount_cents=sign * abs(t.amount_cents),
                     window_start=start,
                     window_end=end,
                     card_last4=t.last4,
@@ -84,7 +85,7 @@ class EbayVendor(BaseVendor):
 
         charge = Charge(
             receipt_key=charge_key(VENDOR_KEY, receipt.receipt_id, 0),
-            amount_cents=-receipt.total_cents,
+            amount_cents=sign * abs(receipt.total_cents),
             window_start=start,
             window_end=end,
             card_last4=None,
@@ -97,6 +98,7 @@ class EbayVendor(BaseVendor):
     def infer_charges(self, receipt: Receipt, candidates: list[CandidateTxn]) -> ChargeResult:
         start = receipt.purchased_on - timedelta(days=OBSERVED_BEFORE_DAYS)
         end = receipt.purchased_on + timedelta(days=OBSERVED_AFTER_DAYS)
+        sign = 1 if receipt.is_refund else -1
 
         card_last4 = next(
             (t.last4 for t in receipt.tenders if t.kind == "card" and t.last4),
@@ -107,6 +109,7 @@ class EbayVendor(BaseVendor):
             cand
             for cand in candidates
             if cand.amount_cents != 0
+            and (cand.amount_cents > 0) == receipt.is_refund
             and start <= cand.posted_on <= end
             and (card_last4 is None or card_last4 in cand.account_numbers)
         ]
@@ -115,6 +118,33 @@ class EbayVendor(BaseVendor):
                 "insufficient",
                 reason=f"{len(usable)} transactions are in the window, more than checked",
             )
+
+        # Bank statements for eBay card charges embed the exact order ID ("eBay O*XX-XXXXX-XXXXX").
+        # When card_last4 is known, an exact order-ID match resolves combined multi-order checkouts
+        # where eBay's order page shows the combined tender instead of the per-order charge.
+        order_ref = (
+            receipt.refund_of if receipt.is_refund and receipt.refund_of else receipt.receipt_id
+        )
+        if card_last4 is not None and order_ref:
+            by_order = [cand for cand in usable if order_ref in cand.payee]
+            if len(by_order) == 1:
+                cand = by_order[0]
+                return ChargeResult(
+                    "observed",
+                    (
+                        Charge(
+                            receipt_key=charge_key(VENDOR_KEY, receipt.receipt_id, 0),
+                            amount_cents=sign * abs(cand.amount_cents),
+                            window_start=start,
+                            window_end=end,
+                            card_last4=card_last4,
+                            item_positions=None,
+                            observed=False,
+                            transaction_id=cand.id,
+                            anchor=receipt.purchased_on,
+                        ),
+                    ),
+                )
 
         exact_matches = [cand for cand in usable if abs(cand.amount_cents) == receipt.total_cents]
         if not exact_matches:
@@ -131,7 +161,7 @@ class EbayVendor(BaseVendor):
         cand = exact_matches[0]
         charge = Charge(
             receipt_key=charge_key(VENDOR_KEY, receipt.receipt_id, 1),
-            amount_cents=-abs(cand.amount_cents),
+            amount_cents=sign * abs(cand.amount_cents),
             window_start=start,
             window_end=end,
             card_last4=next(iter(cand.account_numbers), None),
@@ -209,11 +239,21 @@ def _parse_json_receipt(path: Path, provider_key: str) -> list[Receipt]:
         raise EbayFileError(f"{path.name} has an invalid order_date") from None
 
     total_cents = money.to_cents(data.get("total_cents", 0))
+    subtotal_cents = money.to_cents(data.get("subtotal_cents", 0))
     tax_cents = money.to_cents(data.get("tax_cents", 0))
     shipping_cents = money.to_cents(data.get("shipping_cents", 0))
+    # eBay's orderTotal reflects net-of-refund amounts on refunded orders; keep the gross purchase
+    # total so purchase charges are never capped below what the card originally paid.
+    gross_cents = subtotal_cents + tax_cents + shipping_cents
+    if gross_cents > total_cents:
+        total_cents = gross_cents
 
     receipt_items = _parse_items(data.get("items", []), shipping_cents)
-    tenders = _parse_tenders(data.get("charges", []), total_cents)
+    raw_charges = data.get("charges", [])
+    raw_refunds = data.get("refunds", [])
+    if total_cents == 0 and not receipt_items and not raw_charges and not raw_refunds:
+        return []
+    tenders = _parse_tenders(raw_charges, total_cents)
 
     receipt = make_receipt(
         vendor_key=VENDOR_KEY,
@@ -226,4 +266,46 @@ def _parse_json_receipt(path: Path, provider_key: str) -> list[Receipt]:
         tenders=tuple(tenders),
         is_refund=False,
     )
-    return [receipt]
+    return [receipt, *_parse_refunds(raw_refunds, order_id, order_day, provider_key)]
+
+
+def _parse_refunds(
+    raw_refunds: Any, order_id: str, order_day: date, provider_key: str
+) -> list[Receipt]:
+    if not isinstance(raw_refunds, list):
+        return []
+    results: list[Receipt] = []
+    seen_ids: dict[str, int] = {}
+    for r in raw_refunds:
+        if not isinstance(r, dict):
+            continue
+        r_amt = abs(money.to_cents(r.get("amount_cents", 0)))
+        if r_amt <= 0:
+            continue
+        r_date_str = str(r.get("date") or "").strip()
+        try:
+            r_day = datetime.fromisoformat(r_date_str).date() if r_date_str else order_day
+        except ValueError:
+            r_day = order_day
+        r_last4 = str(r.get("card_last4") or "").strip() or None
+        r_method = str(r.get("method") or ("card" if r_last4 else "other")).lower()
+        r_tender = Tender(kind="card" if r_last4 else r_method, last4=r_last4, amount_cents=r_amt)
+        base_id = f"{order_id}-refund-{r_day.isoformat()}-{r_amt}"
+        count = seen_ids.get(base_id, 0) + 1
+        seen_ids[base_id] = count
+        receipt_id = base_id if count == 1 else f"{base_id}-{count}"
+        results.append(
+            make_receipt(
+                vendor_key=VENDOR_KEY,
+                receipt_id=receipt_id,
+                purchased_on=r_day,
+                account=provider_key,
+                items=(),
+                tax_cents=0,
+                total_cents=r_amt,
+                tenders=(r_tender,),
+                is_refund=True,
+                refund_of=order_id,
+            )
+        )
+    return results
