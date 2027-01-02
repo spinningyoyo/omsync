@@ -709,10 +709,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/45/ae/98a2acfd06d15869c
 
 [[package]]
 name = "omsync"
-version = "0.2.2"
+version = "0.2.3"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
+    { name = "certifi" },
     { name = "fastapi" },
     { name = "jinja2" },
     { name = "jinja2-fragments" },
@@ -741,6 +742,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic" },
+    { name = "certifi" },
     { name = "fastapi" },
     { name = "jinja2" },
     { name = "jinja2-fragments" },

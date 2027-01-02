@@ -8,6 +8,30 @@ numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.3] - 2027-01-01
+
+### Added
+
+- Account and category filters on the Reports page alongside tags.
+- A search bar on the Tags page and unified tag search and creation in tag pickers.
+- A button to clear all tags on a transaction or in bulk.
+- A "Memo is not empty" filter on the Transactions page.
+- Receipt match status and reasons on the Receipts pages.
+
+### Changed
+
+- Matching receipts now link even when items still need keywords or carry a manual category, and
+  safe receipt updates refresh in place.
+- The Receipts filter bar now matches the inline toolbar style used across the rest of omsync.
+- Menus and popovers now render in the browser top layer so they are not clipped by tables or
+  scroll containers.
+
+### Fixed
+
+- Amazon, eBay, and Walmart receipt sync and refund matching for invoice prices, combined eBay
+  checkouts, and Walmart order amounts.
+- Demo build failure caused by overlapping recurring suggestions on the same merchant.
+
 ## [0.2.2] - 2026-12-26
 
 ### Added
@@ -102,7 +126,8 @@ numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Reports, account pages, backup and restore.
 - Sign-in scenes from the `omsync-nursery` package.
 
-[Unreleased]: https://github.com/spinningyoyo/omsync/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/spinningyoyo/omsync/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/spinningyoyo/omsync/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/spinningyoyo/omsync/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/spinningyoyo/omsync/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/spinningyoyo/omsync/compare/v0.1.0...v0.2.0
