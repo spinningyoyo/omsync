@@ -175,10 +175,33 @@ def detect(session: Session, *, today: date, lookback_days: int = 800) -> list[S
         if suggestion.confidence >= MIN_CONFIDENCE
         and not any(_is_same_series(row, suggestion, current) for row, current in decided)
     ]
-    return sorted(
+    ordered = sorted(
         suggestions,
         key=lambda s: (-s.confidence, s.account_id, s.payee_pattern, s.amount_cents),
     )
+    return _deduplicate_suggestions(ordered)
+
+
+def _deduplicate_suggestions(suggestions: list[SeriesSuggestion]) -> list[SeriesSuggestion]:
+    """Drop a lower-confidence suggestion whose amount overlaps a kept one's band on the same
+    payee, account, cadence, and sign, because writes.py treats them as the same series."""
+    kept: list[SeriesSuggestion] = []
+    for candidate in suggestions:
+        if any(
+            prior.payee_pattern == candidate.payee_pattern
+            and prior.account_id == candidate.account_id
+            and prior.cadence == candidate.cadence
+            and (prior.amount_cents > 0) == (candidate.amount_cents > 0)
+            and _band_overlaps(
+                abs(candidate.amount_cents),
+                abs(prior.amount_cents),
+                prior.amount_tolerance_cents,
+            )
+            for prior in kept
+        ):
+            continue
+        kept.append(candidate)
+    return kept
 
 
 def review_queue(session: Session, *, today: date) -> list[SeriesSuggestion]:

@@ -338,6 +338,7 @@ def _recurring(session: Session, today: date) -> None:
             else:
                 dismiss(session, suggestion, idempotency_key=key)
             decided = True
+            break
     confirmed = session.scalars(
         select(RecurringSeries).where(RecurringSeries.status == SeriesStatus.confirmed)
     ).all()
