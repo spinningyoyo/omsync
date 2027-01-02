@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+from omsync.core import money
 from omsync.receipts.model import (
     Charge,
     ChargeResult,
@@ -71,6 +72,7 @@ SPLIT_MAX_CANDIDATES = 24
 GIFT_REASON = "Amazon does not say how much was paid by gift card"
 GIFT_OFFSET = "Gift card or points"
 GIFT_ONLY_REASON = "this order was paid only with a gift card, so no card charge is expected"
+GIFT_REFUND_REASON = "this refund was issued to a gift card, so no card credit is expected"
 NO_COMBINATION_REASON = "no exact combination of transactions adds up to the order total"
 REFUND_NO_COMBINATION_REASON = "no exact combination of credits adds up to the refund"
 SEVERAL_COMBINATIONS_REASON = "several possible charge combinations"
@@ -116,7 +118,7 @@ class AmazonVendor(BaseVendor):
         gifts = [tender for tender in receipt.tenders if tender.kind == "gift"]
         if gifts:
             if _card(receipt) is None:
-                return ChargeResult("insufficient", reason=GIFT_ONLY_REASON)
+                return ChargeResult("no_card", reason=GIFT_ONLY_REASON)
             amounts = [tender.amount_cents for tender in receipt.tenders]
             if None in amounts or sum(a or 0 for a in amounts) != receipt.total_cents:
                 return ChargeResult("insufficient", reason=GIFT_REASON)
@@ -259,28 +261,31 @@ def _parse_date(value: str) -> date | None:
 
 
 def _json_items_and_quantities(
-    raw_items: list[dict[str, Any]], total_cents: int
+    raw_items: list[dict[str, Any]],
 ) -> tuple[list[ReceiptItem], list[int]]:
     items: list[ReceiptItem] = []
     quantities: list[int] = []
-    for idx, it in enumerate(raw_items, start=1):
-        desc = str(it.get("description") or it.get("title") or "Amazon Item").strip()
-        amt = int(
-            it.get("amount_cents")
-            if it.get("amount_cents") is not None
-            else (it.get("unit_price_cents", 0) * it.get("quantity", 1))
-        )
-        qty = int(it.get("quantity", 1))
-        items.append(ReceiptItem(position=idx, description=desc, amount_cents=amt, taxable=False))
-        quantities.append(qty)
-
-    if not items and total_cents > 0:
+    for it in raw_items:
+        desc = str(it.get("description") or it.get("title") or "").strip()
+        if not desc or desc == "Amazon Order":
+            continue
+        qty = max(1, int(it.get("quantity", 1)))
+        if it.get("amount_cents") is not None:
+            amt = int(it["amount_cents"])
+            taxable = False
+        else:
+            amt = int(it.get("unit_price_cents", 0)) * qty
+            taxable = True
         items.append(
             ReceiptItem(
-                position=1, description="Amazon Order", amount_cents=total_cents, taxable=False
+                position=len(items) + 1,
+                description=desc,
+                amount_cents=amt,
+                taxable=taxable,
+                quantity=qty,
             )
         )
-        quantities.append(1)
+        quantities.append(qty)
     return items, quantities
 
 
@@ -308,18 +313,10 @@ def _json_refund_receipts(
         if r_amt <= 0:
             continue
         r_date = _parse_date(r.get("date", "")) or order_receipt.purchased_on
-        r_last4 = r.get("card_last4") or _card(order_receipt)
-        r_reason = str(r.get("reason") or "Customer Return").strip()
+        r_last4 = r.get("card_last4") or None
         r_receipt_id = f"{order_id}{REFUND_ID_PART}{r_date.isoformat()}-{r_amt}"
 
-        r_items = _refund_items(order_receipt, r_amt) or (
-            ReceiptItem(
-                position=1,
-                description=f"Refund: {r_reason}",
-                amount_cents=r_amt,
-                taxable=False,
-            ),
-        )
+        r_items = _refund_items(order_receipt, r_amt) or ()
 
         refund_receipt = make_receipt(
             vendor_key=VENDOR_KEY,
@@ -329,7 +326,7 @@ def _json_refund_receipts(
             items=r_items,
             tax_cents=0,
             total_cents=r_amt,
-            tenders=() if r_last4 is None else (Tender("card", r_last4, r_amt),),
+            tenders=(Tender("card" if r_last4 else "gift", r_last4, r_amt),),
             is_refund=True,
             refund_of=order_id,
         )
@@ -359,7 +356,7 @@ def _parse_json_receipt(path: Path, account: str) -> list[AmazonReceipt]:
     if total_cents <= 0 and charges_data:
         total_cents = sum(int(c.get("amount_cents", 0)) for c in charges_data)
 
-    items, quantities = _json_items_and_quantities(data.get("items", []), total_cents)
+    items, quantities = _json_items_and_quantities(data.get("items", []))
     if total_cents <= 0:
         total_cents = sum(it.amount_cents for it in items)
 
@@ -384,7 +381,11 @@ def _parse_json_receipt(path: Path, account: str) -> list[AmazonReceipt]:
     )
     # The charges are stated exactly, so matching uses them rather than inferring.
     order_receipt = _as_amazon(base, quantities=tuple(quantities))
-    return [order_receipt, *_json_refund_receipts(data, order_receipt, order_id, account)]
+    refunds = _json_refund_receipts(data, order_receipt, order_id, account)
+    # A refund-only window capture has no purchase charge; emit only its refunds.
+    if not charges_data and total_cents <= 0 and refunds:
+        return refunds
+    return [order_receipt, *refunds]
 
 
 def _as_amazon(base: Receipt, *, quantities: tuple[int, ...] = ()) -> AmazonReceipt:
@@ -439,14 +440,41 @@ def _split_window(receipt: Receipt) -> tuple[date, date]:
 
 
 def _refund_items(order: Receipt, refund_cents: int) -> tuple[ReceiptItem, ...] | None:
-    """What a refund paid back, or None: whole items that add up to it, else units that add up to
-    it, else the order's one product. Each later step runs only when the earlier ones find
-    nothing, so a refund the whole items explain never changes."""
+    """What a refund paid back, or None: whole items that add up to it, else taxed whole items,
+    else units that add up to it, else the order's one product. Each later step runs only when the
+    earlier ones find nothing, so a refund the whole items explain never changes."""
     return (
         _whole_items(order, refund_cents)
+        or _taxed_items(order, refund_cents)
         or _units(order, refund_cents)
         or _one_product(order, refund_cents)
     )
+
+
+def _taxed_items(order: Receipt, refund_cents: int) -> tuple[ReceiptItem, ...] | None:
+    """Taxable items plus their proportional share of order tax that add up to the refund."""
+    items = order.items
+    if not items or len(items) > SPLIT_MAX_ITEMS or order.tax_cents <= 0:
+        return None
+    taxable_weights = [item.amount_cents if item.taxable else 0 for item in items]
+    if sum(taxable_weights) <= 0:
+        return None
+    shares = money.allocate(order.tax_cents, taxable_weights)
+    amounts = [item.amount_cents + share for item, share in zip(items, shares, strict=True)]
+    sums = _subset_sums(amounts)
+    for mask in range(1, 1 << len(items)):
+        if sums[mask] == refund_cents:
+            chosen = [(items[bit], amounts[bit]) for bit in _bits(mask, len(items))]
+            return tuple(
+                ReceiptItem(
+                    position=number,
+                    description=item.description,
+                    amount_cents=amt,
+                    taxable=False,
+                )
+                for number, (item, amt) in enumerate(chosen, start=1)
+            )
+    return None
 
 
 def _whole_items(order: Receipt, refund_cents: int) -> tuple[ReceiptItem, ...] | None:
@@ -507,15 +535,20 @@ def _units(order: Receipt, refund_cents: int) -> tuple[ReceiptItem, ...] | None:
 
 def _one_product(order: Receipt, refund_cents: int) -> tuple[ReceiptItem, ...] | None:
     """The order's one product, for a refund that is not a whole number of its units, such as a
-    return fee kept back or a price adjustment, or None. A refund larger than the product is not
-    explained by it."""
-    if len(order.items) != 1 or refund_cents > order.items[0].amount_cents:
+    return fee kept back, a price adjustment, or a refund-only capture. A refund larger than the
+    product and order total is not explained by it."""
+    if len(order.items) != 1:
+        return None
+    ceiling = max(order.items[0].amount_cents, order.total_cents)
+    if ceiling > 0 and refund_cents > ceiling:
         return None
     return (ReceiptItem(1, order.items[0].description, refund_cents, taxable=False),)
 
 
 def _refund_charges(receipt: Receipt) -> ChargeResult:
     """One credit for the whole refund. If none posted, Amazon may have credited each item."""
+    if any(t.kind == "gift" for t in receipt.tenders) and _card(receipt) is None:
+        return ChargeResult("no_card", reason=GIFT_REFUND_REASON)
     start, end = _window(receipt, REFUND_BEFORE_DAYS, REFUND_AFTER_DAYS)
     charge = Charge(
         receipt_key=charge_key(VENDOR_KEY, receipt.receipt_id, 0),

@@ -3,8 +3,7 @@
 ## Purpose
 
 Amazon order and refund receipts come from Amazon's Iris payments API and printable invoice pages.
-The API needs an authenticated session and an `x-amzn-upx-token` from the page state. Last validated
-live: 2026-11-17.
+The API needs an authenticated session and an `x-amzn-upx-token` from the page state.
 
 ## Context
 
@@ -53,14 +52,26 @@ sequenceDiagram
   card charge. See [ADR 0003](../../adr/0003-read-amazon-orders-from-the-payment-history.md).
 - **Discrete, atomic files per order.** Receipts save to
   `receipts/AMAZON/<login>/<year>/<order_id>.json`.
-- **Skip orders already on disk.** The downloader does not write an order again when it has no new
-  charge or refund. An order on disk keeps its items, so it needs no invoice request.
+- **Skip orders already on disk, and reconcile settled charges.** The downloader does not write an
+  order again when it has no new charge or refund. An order on disk keeps its items, so it needs no
+  invoice request. When a charge settles on a later date, incoming charges reconcile by transaction
+  key or settlement window so the settled charge replaces the earlier date instead of duplicating
+  it.
+- **Fail loudly when Amazon changes its format or asks for a new sign-in.** The adapter stops with
+  an error when the payment method format is unknown, the payments API returns an unexpected shape,
+  or a printable invoice redirects to sign-in, shows a verification check, or lists no items. It
+  never saves a placeholder order when an invoice request fails. Amazon Pay orders (`P01-...`)
+  skip retail printable invoices and save an empty item list with the merchant descriptor.
+- **Store raw invoice prices, quantities, and tax.** Each item row on the printable invoice is read
+  as one unit with its raw unit price, quantity badge, and order tax. Allocation and tax spreading
+  happen in omsync, not in the extension.
 - **Send requests from the page.** Same-origin `fetch` inside the extension's `MAIN`-world tab
   script inherits the browser's TLS fingerprint, AWS WAF cookies, and session cookies. Direct
   requests from outside the browser fail with HTTP 403 Forbidden.
 - **Exact card charges make split-charge searches rare.** The `get-transactions` API gives each
-  card charge, the last four digits of its card, and each refund with its order ID. omsync
-  searches for transactions that add up to the total only when no transaction has a stated charge.
+  card charge, its transaction key, the last four digits of its card (from `paymentMethodName` or
+  `paymentMethodNumber.lastDigits`), and each refund with its order ID. omsync searches for
+  transactions that add up to the total only when no transaction has a stated charge.
 
 ## Terms
 

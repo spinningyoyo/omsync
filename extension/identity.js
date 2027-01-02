@@ -83,11 +83,17 @@ function detectIdentityInPage(adapterKey) {
   }
 
   if (adapterKey === "ebay") {
-    const ug = clean(document.querySelector("#gh-ug")?.textContent);
-    if (/sign\s*in/i.test(ug)) {
+    const greeting = clean(
+      document.querySelector(".gh-identity__greeting, #gh-ug")?.textContent ||
+        document.querySelector(".gh-identity, [data-testid='gh-identity']")?.textContent,
+    );
+    if (!greeting || /sign\s*in/i.test(greeting)) {
       return { signedIn: false, rawId: null, label: null };
     }
-    const name = ug.replace(/^hi\s+/i, "").replace(/!$/, "").trim();
+    const name = greeting
+      .replace(/^hi\s+/i, "")
+      .replace(/!.*$/, "")
+      .trim();
     return {
       signedIn: Boolean(name),
       rawId: name ? `user:${name.toLowerCase()}` : null,

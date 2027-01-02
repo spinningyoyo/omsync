@@ -1,5 +1,7 @@
 // Amazon receipt adapter: reads the Iris UPX token from the Amazon Payments
 // transactions page, paginates transactions, and fetches printable invoices.
+// Fails loudly when Amazon changes its payment-method schema, pagination shape,
+// or printable invoice DOM, or when an invoice fetch hits sign-in/verification.
 
 function isAmazonUrl(url) {
   try {
@@ -14,6 +16,8 @@ async function runAmazonInPage(heldIds, heldFingerprints, startDateStr, endDateS
   const GET_TX_URL = "/payments-portal/data/iris/live/v1/data/manage/get-transactions";
   const INVOICE_PREFIX = "/gp/css/summary/print.html?orderID=";
   const INVOICE_CONCURRENCY = 5;
+  const NON_CARD_RE =
+    /\b(gift\s*card|gift\s*balance|points?|rewards?|promotional|promo|ebt|snap|balance|venmo|paypal|affirm|checking|bank|ach|reload)\b/i;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const fetchWithBackoff = async (url, options, maxAttempts = 3) => {
@@ -94,7 +98,31 @@ async function runAmazonInPage(heldIds, heldFingerprints, startDateStr, endDateS
     };
   };
 
+  const parsePaymentMethod = (tx) => {
+    const pm = tx?.paymentMethodDisplayStringData;
+    if (!pm || typeof pm !== "object") {
+      return { kind: "non_card", cardLast4: null, raw: "" };
+    }
+    const directDigits = String(pm?.paymentMethodNumber?.lastDigits || "").trim();
+    if (/^\d{4}$/.test(directDigits)) {
+      return { kind: "card", cardLast4: directDigits, raw: directDigits };
+    }
+    const name = String(pm?.paymentMethodName || "").trim();
+    if (!name) {
+      return { kind: "unrecognized", cardLast4: null, raw: JSON.stringify(pm) };
+    }
+    const maskedMatch = name.match(/[•*·xX]{2,}\s*(\d{4})\b/) || name.match(/\b(\d{4})\s*$/);
+    if (maskedMatch) {
+      return { kind: "card", cardLast4: maskedMatch[1], raw: name };
+    }
+    if (NON_CARD_RE.test(name)) {
+      return { kind: "non_card", cardLast4: null, raw: name };
+    }
+    return { kind: "unrecognized", cardLast4: null, raw: name };
+  };
+
   const extractOrderId = (display) => String(display || "").replace("Order #", "").trim();
+  const isAmazonPayOrder = (oid) => /^P\d{2}-/i.test(oid);
 
   const transactions = [];
   const initialList = visible.transactionList || props.transactionList || [];
@@ -128,7 +156,7 @@ async function runAmazonInPage(heldIds, heldFingerprints, startDateStr, endDateS
     if (cursor) {
       payload.exclusiveStartKey = cursor;
     }
-    const resp = await fetch(GET_TX_URL, {
+    const resp = await fetchWithBackoff(GET_TX_URL, {
       method: "POST",
       credentials: "include",
       headers: {
@@ -139,12 +167,26 @@ async function runAmazonInPage(heldIds, heldFingerprints, startDateStr, endDateS
       body: JSON.stringify(payload),
     });
     if (!resp.ok) {
-      break;
+      const needsSignIn = resp.status === 401 || resp.status === 403;
+      return {
+        ok: false,
+        needsSignIn,
+        error: needsSignIn
+          ? `Amazon Payments session expired (HTTP ${resp.status}). Sign in again, then click Sync.`
+          : `Amazon Payments API returned HTTP ${resp.status}. Try again or update the omsync extension.`,
+      };
     }
     const data = await resp.json();
-    const display = data?.displayResponse || {};
-    const batch = display.transactionsList || [];
-    if (!Array.isArray(batch) || batch.length === 0) {
+    const display = data?.displayResponse;
+    if (!display || !Array.isArray(display.transactionsList)) {
+      return {
+        ok: false,
+        error:
+          "Amazon changed its Payments API response shape (missing displayResponse.transactionsList). Update the omsync extension.",
+      };
+    }
+    const batch = display.transactionsList;
+    if (batch.length === 0) {
       break;
     }
     transactions.push(...batch);
@@ -152,96 +194,149 @@ async function runAmazonInPage(heldIds, heldFingerprints, startDateStr, endDateS
     hasMore = Boolean(cursor);
   }
 
-  // Group transactions in date range by order ID.
+  // Group transactions in date range by order ID, failing loudly on schema drift.
   const orders = new Map();
+  const unrecognizedMethods = [];
   for (const tx of transactions) {
     const isoDate = parseDate(tx?.formattedDate);
     if (!isoDate || isoDate < startDateStr || isoDate > endDateStr) {
       continue;
     }
     const { cents, isRefund } = parseCents(tx?.formattedAmount);
-    const cardLast4 =
-      String(tx?.paymentMethodDisplayStringData?.paymentMethodNumber?.lastDigits || "").trim() ||
-      null;
+    const pm = parsePaymentMethod(tx);
+    if (pm.kind === "unrecognized") {
+      unrecognizedMethods.push(pm.raw);
+    }
+    const txKey = String(tx?.transactionKey || "").trim() || null;
+    const descriptor = String(tx?.statementDescriptor || "").trim() || null;
+
     for (const order of tx?.orderData || []) {
       const oid = extractOrderId(order?.orderDisplayString);
       if (!oid) {
         continue;
       }
       if (!orders.has(oid)) {
-        orders.set(oid, { charges: [], refunds: [] });
+        orders.set(oid, {
+          charges: [],
+          refunds: [],
+          seenCharges: new Set(),
+          seenRefunds: new Set(),
+          descriptor,
+        });
       }
       const entry = orders.get(oid);
+      if (!entry.descriptor && descriptor) {
+        entry.descriptor = descriptor;
+      }
+      const dedupKey = txKey || `${cents}|${isoDate}|${pm.cardLast4 || ""}`;
       if (isRefund) {
-        entry.refunds.push({
-          amount_cents: cents,
-          card_last4: cardLast4,
-          date: isoDate,
-          reason: "Customer Return",
-        });
-      } else {
+        if (!entry.seenRefunds.has(dedupKey)) {
+          entry.seenRefunds.add(dedupKey);
+          entry.refunds.push({
+            amount_cents: cents,
+            card_last4: pm.cardLast4,
+            date: isoDate,
+            ...(txKey ? { tx_key: txKey } : {}),
+          });
+        }
+      } else if (!entry.seenCharges.has(dedupKey)) {
+        entry.seenCharges.add(dedupKey);
         entry.charges.push({
           amount_cents: cents,
-          card_last4: cardLast4,
+          card_last4: pm.cardLast4,
           date: isoDate,
+          ...(txKey ? { tx_key: txKey } : {}),
         });
       }
     }
   }
 
-  const parseInvoiceHtml = (html) => {
+  if (unrecognizedMethods.length > 0) {
+    const sample = [...new Set(unrecognizedMethods)].slice(0, 3).join(", ");
+    return {
+      ok: false,
+      error: `Amazon changed its payment method format — could not read card digits from ${unrecognizedMethods.length} transaction(s) (e.g. ${sample}). Update the omsync extension.`,
+    };
+  }
+
+  const parseInvoiceHtml = (html, url) => {
     const doc = new DOMParser().parseFromString(html, "text/html");
+    const title = (doc.title || "").trim();
+    const isSignIn =
+      /\/ap\/(signin|cvf|mfa)/i.test(url || "") ||
+      Boolean(doc.querySelector('form[name="signIn"], #ap_email, #ap_password')) ||
+      /^amazon sign[- ]?in$/i.test(title);
+    if (isSignIn) {
+      return { authRequired: true, captcha: false, order_date: null, tax_cents: 0, items: [] };
+    }
+    const bodyText = (doc.body?.textContent || "").replace(/\s+/g, " ");
+    const isCaptcha =
+      Boolean(doc.querySelector('form[action*="validateCaptcha"]')) ||
+      /enter the characters you see below|sorry, we just need to make sure you're not a robot/i.test(
+        bodyText,
+      );
+    if (isCaptcha) {
+      return { authRequired: false, captcha: true, order_date: null, tax_cents: 0, items: [] };
+    }
+
     const textOf = (el) => (el?.textContent || "").replace(/\s+/g, " ").trim();
     const rawDate = textOf(doc.querySelector('[data-component="orderDate"]'));
     const orderDate = parseDate(rawDate);
-    const titles = [...doc.querySelectorAll('[data-component="itemTitle"]')].map(textOf);
-    const prices = [...doc.querySelectorAll('[data-component="unitPrice"]')].map(textOf);
-    const qtys = [...doc.querySelectorAll('[data-component="quantity"]')].map(textOf);
+    const rows = [...doc.querySelectorAll('[data-component="purchasedItems"]')];
+    const parseRow = (row) => {
+      const itemTitle = textOf(row.querySelector('[data-component="itemTitle"]'));
+      const priceText = textOf(
+        row.querySelector('[data-component="unitPrice"] .a-offscreen') ||
+          row.querySelector('[data-component="unitPrice"]'),
+      );
+      const priceMatch = priceText.match(/\$([\d,.]+)/);
+      const priceCents = priceMatch
+        ? Math.round(Number.parseFloat(priceMatch[1].replaceAll(",", "")) * 100)
+        : 0;
+      const qtyText =
+        textOf(row.querySelector(".od-item-view-qty")) ||
+        textOf(row.querySelector('[data-component="quantity"]'));
+      const qtyMatch = qtyText.match(/\d+/);
+      const quantity = qtyMatch ? Math.max(1, Number.parseInt(qtyMatch[0], 10)) : 1;
+      return { title: itemTitle, price_cents: priceCents, quantity };
+    };
+    const invItems =
+      rows.length > 0
+        ? rows.map(parseRow).filter((it) => it.title)
+        : [...doc.querySelectorAll('[data-component="itemTitle"]')].map((el, idx) => {
+            const prices = [...doc.querySelectorAll('[data-component="unitPrice"]')].map(textOf);
+            const qtys = [...doc.querySelectorAll('[data-component="quantity"]')].map(textOf);
+            const priceMatch = (prices[idx] || "").match(/\$([\d,.]+)/);
+            const priceCents = priceMatch
+              ? Math.round(Number.parseFloat(priceMatch[1].replaceAll(",", "")) * 100)
+              : 0;
+            const qtyMatch = (qtys[idx] || "").match(/\d+/);
+            const quantity = qtyMatch ? Math.max(1, Number.parseInt(qtyMatch[0], 10)) : 1;
+            return { title: textOf(el), price_cents: priceCents, quantity };
+          });
 
-    const invItems = titles.map((title, idx) => {
-      const priceMatch = (prices[idx] || "").match(/\$([\d,.]+)/);
-      const priceCents = priceMatch ? Math.round(Number.parseFloat(priceMatch[1].replaceAll(",", "")) * 100) : 0;
-      const qtyMatch = (qtys[idx] || "").match(/\d+/);
-      const quantity = qtyMatch ? Number.parseInt(qtyMatch[0], 10) : 1;
-      return { title, price_cents: priceCents, quantity };
-    });
-
-    const fullText = (doc.body?.textContent || "").replace(/\s+/g, " ");
-    const taxMatch = fullText.match(/tax to be collected:?\s*\$\s*([\d,]+\.\d{2})/i);
+    const taxMatch = bodyText.match(/tax to be collected:?\s*\$\s*([\d,]+\.\d{2})/i);
     const taxCents = taxMatch
       ? Math.round(Number.parseFloat(taxMatch[1].replaceAll(",", "")) * 100)
       : 0;
 
-    return { order_date: orderDate, tax_cents: taxCents, items: invItems };
+    return {
+      authRequired: false,
+      captcha: false,
+      title,
+      htmlLength: html.length,
+      order_date: orderDate,
+      tax_cents: taxCents,
+      items: invItems,
+    };
   };
 
-  const allocateItems = (invItems, totalCents) => {
-    if (!invItems || invItems.length === 0) {
-      return [{ title: "Amazon Order", amount_cents: totalCents, quantity: 1 }];
-    }
-    const subtotal = invItems.reduce((acc, it) => acc + (it.price_cents || 0), 0);
-    if (subtotal <= 0) {
-      const each = Math.floor(totalCents / invItems.length);
-      return invItems.map((it) => ({
-        title: it.title || "Amazon Item",
-        amount_cents: each > 0 ? each : totalCents,
-        quantity: it.quantity || 1,
-      }));
-    }
-    let remaining = totalCents;
-    return invItems.map((it, idx) => {
-      const share =
-        idx === invItems.length - 1
-          ? remaining
-          : Math.round((totalCents * (it.price_cents || 0)) / subtotal);
-      remaining -= share;
-      return {
-        title: it.title || "Amazon Item",
-        amount_cents: share > 0 ? share : totalCents,
-        quantity: it.quantity || 1,
-      };
-    });
-  };
+  const rawItems = (invItems) =>
+    (invItems || []).map((it) => ({
+      title: it.title || "Amazon Item",
+      unit_price_cents: it.price_cents || 0,
+      quantity: it.quantity || 1,
+    }));
 
   const heldSet = new Set(heldIds || []);
   const fingerprints =
@@ -271,22 +366,66 @@ async function runAmazonInPage(heldIds, heldFingerprints, startDateStr, endDateS
     ordersToProcess.push([oid, info]);
   }
 
+  let fatalError = null;
   const items = await mapWithConcurrency(
     ordersToProcess,
     INVOICE_CONCURRENCY,
     async ([oid, info]) => {
+      if (fatalError) {
+        return null;
+      }
+      const shouldFetchInvoice = !isAmazonPayOrder(oid) && !heldSet.has(oid);
       let inv = { order_date: null, tax_cents: 0, items: [] };
-      if (!heldSet.has(oid)) {
+      if (shouldFetchInvoice) {
+        let invResp;
         try {
-          const invResp = await fetchWithBackoff(`${INVOICE_PREFIX}${encodeURIComponent(oid)}`, {
+          invResp = await fetchWithBackoff(`${INVOICE_PREFIX}${encodeURIComponent(oid)}`, {
             method: "GET",
             credentials: "include",
           });
-          if (invResp.ok) {
-            inv = parseInvoiceHtml(await invResp.text());
-          }
-        } catch {
-          // Fallback to order without itemized invoice.
+        } catch (err) {
+          fatalError = {
+            ok: false,
+            error: `Could not fetch Amazon invoice for order ${oid}: ${err?.message || String(err)}`,
+          };
+          return null;
+        }
+        if (!invResp.ok) {
+          const needsSignIn = invResp.status === 401 || invResp.status === 403;
+          fatalError = {
+            ok: false,
+            needsSignIn,
+            error: needsSignIn
+              ? `Amazon denied access to invoice for order ${oid} (HTTP ${invResp.status}). Sign in again, then click Sync.`
+              : `Amazon returned HTTP ${invResp.status} for invoice ${oid}. Try again later.`,
+          };
+          return null;
+        }
+        inv = parseInvoiceHtml(await invResp.text(), invResp.url);
+        if (inv.authRequired) {
+          fatalError = {
+            ok: false,
+            needsSignIn: true,
+            error:
+              "Amazon requires a fresh sign-in to read order invoices. Open an order invoice in this tab to sign in, then click Sync again.",
+          };
+          return null;
+        }
+        if (inv.captcha) {
+          fatalError = {
+            ok: false,
+            needsSignIn: true,
+            error:
+              "Amazon showed a verification check while reading order invoices. Complete it in this tab, then click Sync again.",
+          };
+          return null;
+        }
+        if (inv.items.length === 0) {
+          fatalError = {
+            ok: false,
+            error: `Amazon changed its printable invoice page — no items could be read for order ${oid} (HTTP ${invResp.status}, title=${JSON.stringify(inv.title || "")}, url=${invResp.url}, ${inv.htmlLength} bytes). Update the omsync extension.`,
+          };
+          return null;
         }
       }
       const totalCents = info.charges.reduce((acc, c) => acc + c.amount_cents, 0);
@@ -300,7 +439,8 @@ async function runAmazonInPage(heldIds, heldFingerprints, startDateStr, endDateS
           order_date: orderDate,
           total_cents: totalCents,
           tax_cents: inv.tax_cents,
-          items: allocateItems(inv.items, totalCents),
+          ...(info.descriptor ? { descriptor: info.descriptor } : {}),
+          items: rawItems(inv.items),
           charges: info.charges,
           refunds: info.refunds,
         },
@@ -308,7 +448,11 @@ async function runAmazonInPage(heldIds, heldFingerprints, startDateStr, endDateS
     },
   );
 
-  return { ok: true, items, skipped: [] };
+  if (fatalError) {
+    return fatalError;
+  }
+
+  return { ok: true, items: items.filter(Boolean), skipped: [] };
 }
 
 export const amazonAdapter = {

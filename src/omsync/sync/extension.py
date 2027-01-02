@@ -631,28 +631,146 @@ def _amazon_held_fingerprints(
     return fingerprints
 
 
+def _parse_iso_day(raw: Any) -> date | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return date.fromisoformat(raw.strip()[:10])
+    except ValueError:
+        return None
+
+
+def _within_settlement_window(day_a: date | None, day_b: date | None) -> bool:
+    if day_a is None or day_b is None:
+        return True
+    return abs((day_a - day_b).days) <= 14
+
+
+def _dedup_amazon_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in entries:
+        key = str(entry.get("tx_key") or "").strip() or _amazon_charge_token(entry)
+        if key not in seen:
+            seen.add(key)
+            deduped.append(dict(entry))
+    return deduped
+
+
+def _find_by_tx_key(entries: list[dict[str, Any]], tx_key: str) -> int | None:
+    if not tx_key:
+        return None
+    return next(
+        (i for i, cur in enumerate(entries) if str(cur.get("tx_key") or "").strip() == tx_key), None
+    )
+
+
+def _find_settled_match(
+    entries: list[dict[str, Any]],
+    *,
+    amount_cents: int,
+    card_last4: str | None,
+    tx_key: str,
+    inc_day: date | None,
+) -> int | None:
+    if inc_day is None:
+        return None
+    for i, cur in enumerate(entries):
+        cur_day = _parse_iso_day(cur.get("date"))
+        if (
+            int(cur.get("amount_cents", 0)) == amount_cents
+            and (cur.get("card_last4") or None) == card_last4
+            and (not tx_key or not cur.get("tx_key"))
+            and cur_day is not None
+            and _within_settlement_window(inc_day, cur_day)
+        ):
+            return i
+    return None
+
+
+def _reconcile_one_amazon_entry(
+    merged: list[dict[str, Any]],
+    inc: dict[str, Any],
+    *,
+    unique_amount_in_incoming: bool,
+) -> bool:
+    inc_token = _amazon_charge_token(inc)
+    inc_key = str(inc.get("tx_key") or "").strip()
+    inc_amt = int(inc.get("amount_cents", 0))
+    inc_last4 = inc.get("card_last4") or None
+    inc_day = _parse_iso_day(inc.get("date"))
+
+    key_idx = _find_by_tx_key(merged, inc_key)
+    if key_idx is not None:
+        if merged[key_idx] != inc:
+            merged[key_idx] = inc
+            return True
+        return False
+
+    tok_idx = next(
+        (i for i, cur in enumerate(merged) if _amazon_charge_token(cur) == inc_token), None
+    )
+    if tok_idx is not None:
+        if inc_key and not merged[tok_idx].get("tx_key"):
+            merged[tok_idx] = inc
+            return True
+        return False
+
+    if unique_amount_in_incoming:
+        settled_idx = _find_settled_match(
+            merged,
+            amount_cents=inc_amt,
+            card_last4=inc_last4,
+            tx_key=inc_key,
+            inc_day=inc_day,
+        )
+        if settled_idx is not None:
+            merged[settled_idx] = inc
+            return True
+
+    merged.append(inc)
+    return True
+
+
+def _reconcile_amazon_entries(
+    existing_entries: list[dict[str, Any]],
+    incoming_entries: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Reconcile incoming Amazon charges or refunds into existing entries without duplicating
+    settled-date shifts."""
+    merged: list[dict[str, Any]] = [dict(e) for e in existing_entries]
+    deduped = _dedup_amazon_entries(incoming_entries)
+    changed = False
+    for inc in deduped:
+        inc_amt = int(inc.get("amount_cents", 0))
+        unique_amt = sum(1 for x in deduped if int(x.get("amount_cents", 0)) == inc_amt) == 1
+        if _reconcile_one_amazon_entry(merged, inc, unique_amount_in_incoming=unique_amt):
+            changed = True
+    return merged, changed
+
+
 def _merge_amazon_receipt(existing_path: Path, incoming: dict[str, Any]) -> bool:
-    """Merge new charges/refunds into an existing Amazon order JSON. Returns True if updated."""
+    """Reconcile incoming charges and refunds into an existing Amazon order JSON. Returns True if
+    updated."""
     try:
         existing = json.loads(existing_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         _write_json_atomic(existing_path, incoming)
         return True
 
-    existing_charges = {_amazon_charge_token(c) for c in existing.get("charges", [])}
-    existing_refunds = {_amazon_charge_token(r) for r in existing.get("refunds", [])}
-    new_charges = [
-        c for c in incoming.get("charges", []) if _amazon_charge_token(c) not in existing_charges
-    ]
-    new_refunds = [
-        r for r in incoming.get("refunds", []) if _amazon_charge_token(r) not in existing_refunds
-    ]
-    if not new_charges and not new_refunds:
+    charges, charges_changed = _reconcile_amazon_entries(
+        existing.get("charges", []), incoming.get("charges", [])
+    )
+    refunds, refunds_changed = _reconcile_amazon_entries(
+        existing.get("refunds", []), incoming.get("refunds", [])
+    )
+    if not charges_changed and not refunds_changed:
         return False
 
-    existing["charges"] = [*existing.get("charges", []), *new_charges]
-    existing["refunds"] = [*existing.get("refunds", []), *new_refunds]
-    existing["total_cents"] = sum(int(c.get("amount_cents", 0)) for c in existing["charges"])
+    existing["charges"] = charges
+    existing["refunds"] = refunds
+    if charges:
+        existing["total_cents"] = sum(int(c.get("amount_cents", 0)) for c in charges)
     _write_json_atomic(existing_path, existing)
     return True
 
