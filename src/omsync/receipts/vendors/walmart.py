@@ -31,7 +31,7 @@ from omsync.receipts.model import (
     charge_key,
     make_receipt,
 )
-from omsync.receipts.vendor import BaseVendor
+from omsync.receipts.vendor import BaseVendor, CandidateTxn
 
 VENDOR_KEY = "walmart"
 FOLDER = "WALMART"  # under the data directory's receipts folder
@@ -143,12 +143,12 @@ def _cents_from_val(val: Any) -> int:
     if val is None or isinstance(val, bool):
         return 0
     if isinstance(val, (Decimal, int)):
-        return money.to_cents(val)
+        return money.dollars_to_cents(val)
     cleaned = str(val).replace("$", "").replace(",", "").strip()
     if not cleaned:
         return 0
     try:
-        return money.to_cents(cleaned)
+        return money.dollars_to_cents(cleaned)
     except (TypeError, ValueError):
         return 0
 
@@ -241,10 +241,25 @@ def _group_message_text(group: _RawGroup) -> str:
     return " ".join(part.text for part in parts if part is not None and part.text)
 
 
+def _group_lifecycle(group: _RawGroup) -> str:
+    """Classify a Walmart order group's lifecycle: 'canceled', 'refunded', or 'active'."""
+    status_type = (group.status.status_type or "").upper() if group.status else ""
+    msg_lower = _group_message_text(group).lower()
+    if (
+        status_type in ("CANCELED", "CANCELLED")
+        or "canceled" in msg_lower
+        or "cancelled" in msg_lower
+    ):
+        return "canceled"
+    if status_type == "REFUNDED" or "refund" in msg_lower:
+        return "refunded"
+    return "active"
+
+
 def _extract_items(
     groups: list[_RawGroup], tax_cents: int, order_date: date
 ) -> tuple[list[ReceiptItem], list[ReceiptItem], date]:
-    """Parse line items and refunded items across order groups."""
+    """Parse line items and refunded items across non-cancelled order groups."""
     items: list[ReceiptItem] = []
     refunded_items: list[ReceiptItem] = []
     refund_date = order_date
@@ -252,9 +267,11 @@ def _extract_items(
     r_pos = 1
 
     for group in groups:
+        lifecycle = _group_lifecycle(group)
+        if lifecycle == "canceled":
+            continue
         msg_text = _group_message_text(group)
-        status_type = (group.status.status_type or "") if group.status else ""
-        is_refunded = "refund" in msg_text.lower() or status_type == "REFUNDED"
+        is_refunded = lifecycle == "refunded"
 
         exp_delivery = next(
             (
@@ -407,19 +424,7 @@ class WalmartVendor(BaseVendor):
         refunded_items: list[ReceiptItem],
         tenders: tuple[Tender, ...],
     ) -> Receipt:
-        r_items = (
-            tuple(refunded_items)
-            if refunded_items
-            else (
-                ReceiptItem(
-                    position=1,
-                    description="Refund",
-                    amount_cents=refund_total_cents,
-                    taxable=False,
-                    quantity=1,
-                ),
-            )
-        )
+        r_items = tuple(refunded_items)
         refund_last4 = tenders[0].last4 if tenders else None
         r_tenders = (
             (Tender(kind="card", last4=refund_last4, amount_cents=refund_total_cents),)
@@ -440,7 +445,7 @@ class WalmartVendor(BaseVendor):
         )
 
     def charges(self, receipt: Receipt) -> ChargeResult:
-        if not receipt.items:
+        if not receipt.items and not (receipt.is_refund and receipt.refund_of):
             return ChargeResult("insufficient", (), "the receipt lists no items")
         if any(item.amount_cents < 0 for item in receipt.items):
             return ChargeResult("insufficient", (), "an item has a negative amount")
@@ -449,7 +454,7 @@ class WalmartVendor(BaseVendor):
             (index, tender) for index, tender in enumerate(receipt.tenders) if tender.kind == "card"
         ]
         if not cards:
-            return ChargeResult("insufficient", (), "paid without a card")
+            return ChargeResult("no_card", (), "paid without a card")
 
         window_start = receipt.purchased_on - timedelta(days=1)
         window_end = receipt.purchased_on + timedelta(days=CHARGE_WINDOW_DAYS)
@@ -457,7 +462,7 @@ class WalmartVendor(BaseVendor):
         charges: list[Charge] = []
         for index, tender in cards:
             if tender.amount_cents is None:
-                return ChargeResult("insufficient", (), "a card tender has no amount")
+                return ChargeResult("needs_transactions")
             if tender.amount_cents == 0:
                 continue
             paid = abs(tender.amount_cents)
@@ -485,6 +490,44 @@ class WalmartVendor(BaseVendor):
                 charges = [replace(charges[0], offsets=offsets)]
 
         return ChargeResult("observed", tuple(charges))
+
+    def infer_charges(self, receipt: Receipt, candidates: list[CandidateTxn]) -> ChargeResult:
+        """When Walmart lists multiple payment methods with no per-tender amounts, check whether
+        a single transaction on one of the listed cards equals the order total."""
+        card_last4s = {t.last4 for t in receipt.tenders if t.kind == "card" and t.last4}
+        if not card_last4s or receipt.total_cents <= 0:
+            return ChargeResult("insufficient", (), "a card tender has no amount")
+
+        window_start = receipt.purchased_on - timedelta(days=1)
+        window_end = receipt.purchased_on + timedelta(days=CHARGE_WINDOW_DAYS)
+        expected = receipt.total_cents if receipt.is_refund else -receipt.total_cents
+
+        matches = [
+            cand
+            for cand in candidates
+            if window_start <= cand.posted_on <= window_end
+            and cand.amount_cents == expected
+            and bool(card_last4s & cand.account_numbers)
+        ]
+        if len(matches) == 1:
+            cand = matches[0]
+            matched_last4 = next(iter(sorted(card_last4s & cand.account_numbers)))
+            charge = Charge(
+                receipt_key=charge_key(self.key, receipt.receipt_id, 0),
+                amount_cents=expected,
+                window_start=window_start,
+                window_end=window_end,
+                card_last4=matched_last4,
+                item_positions=None,
+                observed=False,
+                transaction_id=cand.id,
+            )
+            return ChargeResult("observed", (charge,))
+        if len(matches) > 1:
+            return ChargeResult(
+                "insufficient", (), "more than one transaction matches this receipt total"
+            )
+        return ChargeResult("insufficient", (), "a card tender has no amount")
 
     def receipt_url(self, receipt_id: str) -> str | None:
         base_id = receipt_id.split("-refund-")[0]

@@ -30,6 +30,15 @@ def to_cents(value: str | Decimal | int) -> int:
     return _decimal_to_cents(decimal)
 
 
+def dollars_to_cents(value: str | Decimal | int) -> int:
+    """Convert a dollar amount to integer cents. Unlike to_cents, an int is dollars (not cents)."""
+    if isinstance(value, bool):
+        raise TypeError("money must be a str, Decimal, or int, not bool")
+    if isinstance(value, int):
+        return _decimal_to_cents(Decimal(value))
+    return to_cents(value)
+
+
 def format_cents(cents: int, symbol: str = "$") -> str:
     """Format cents for display, e.g. -123456 becomes "-$1,234.56"."""
     _require_int(cents)
