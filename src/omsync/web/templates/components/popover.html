@@ -15,24 +15,24 @@
    button with markup in place of the text, such as a status line that redraws itself; its name is
    the label and that markup, so it changes when the markup redraws. open_on names a window event that opens the panel. #}
 {% macro popover(id, label, icon_name=none, class_="", trigger_text=none, panel_class="min-w-48 p-3", value=none, trigger_html=none, open_on=none) -%}
-<div class="relative {{ class_ }}" data-controller="popover" data-action="keydown->popover#keydown click@window->popover#clickOutside{% if open_on %} {{ open_on }}@window->popover#open{% endif %}">
+<div class="{{ class_ }}" data-controller="popover" data-action="keydown->popover#keydown{% if open_on %} {{ open_on }}@window->popover#open{% endif %}">
   {%- if trigger_text or trigger_html %}
-  <button type="button" class="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-primary shadow-border-xs bg-container hover:bg-container-hover focus-ring pointer-coarse:h-11"
+  <button type="button" popovertarget="{{ id }}" style="anchor-name: --anchor-{{ id }}" class="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-primary shadow-border-xs bg-container hover:bg-container-hover focus-ring pointer-coarse:h-11"
     {%- if trigger_html %} aria-labelledby="{{ id }}-label {{ id }}-content"{% else %} aria-label="{{ label }}: {{ value or trigger_text }}"{% endif %} aria-expanded="false" aria-controls="{{ id }}"
-    data-popover-target="button" data-action="popover#toggle">
+    data-popover-target="button">
     {%- if icon_name %}{{ icon(icon_name, 16, "text-secondary") }}{% endif %}
     {%- if trigger_html %}<span id="{{ id }}-label" class="sr-only">{{ label }}:</span><span id="{{ id }}-content" class="contents">{{ trigger_html }}</span>{% else %}<span class="whitespace-nowrap">{{ trigger_text }}</span>{% endif %}
     {{ icon("chevron-down", 16, "text-secondary") }}
   </button>
   {%- else %}
-  <button type="button" class="icon-tip inline-flex size-6 items-center justify-center rounded-md hover:bg-container-inset-hover hover:text-primary aria-expanded:text-primary focus-ring pointer-coarse:size-11"
+  <button type="button" popovertarget="{{ id }}" style="anchor-name: --anchor-{{ id }}" class="icon-tip inline-flex size-6 items-center justify-center rounded-md hover:bg-container-inset-hover hover:text-primary aria-expanded:text-primary focus-ring pointer-coarse:size-11"
     aria-label="{{ label }}" data-tip="{{ label }}" aria-expanded="false" aria-controls="{{ id }}"
-    data-popover-target="button" data-action="popover#toggle">
+    data-popover-target="button">
     {{ icon(icon_name, 16) }}
   </button>
   {%- endif %}
-  <div id="{{ id }}" role="group" aria-label="{{ label }}" hidden data-popover-target="panel"
-    class="absolute right-0 top-full z-50 mt-2 {{ panel_class }} rounded-lg bg-container text-left shadow-border-lg">
+  <div id="{{ id }}" popover="auto" role="group" aria-label="{{ label }}" data-popover-target="panel" data-action="toggle->popover#toggled"
+    class="anchored-popover anchored-popover--end {{ panel_class }} rounded-lg bg-container text-left shadow-border-lg" style="position-anchor: --anchor-{{ id }}">
     {{ caller() }}
   </div>
 </div>

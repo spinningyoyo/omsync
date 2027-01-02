@@ -10,43 +10,31 @@ export default class extends Controller {
   static targets = ["button", "content"];
 
   connect() {
-    this.close();
+    this.buttonTarget.setAttribute("aria-expanded", String(this.isOpen));
   }
 
   get isOpen() {
-    return !this.contentTarget.classList.contains("hidden");
+    return this.contentTarget.matches(":popover-open");
   }
 
   get items() {
     return Array.from(this.contentTarget.querySelectorAll(ITEM_SELECTOR));
   }
 
-  toggle() {
-    if (this.isOpen) {
-      this.close();
-    } else {
-      this.open();
-    }
-  }
-
-  open() {
-    this.contentTarget.classList.remove("hidden");
-    this.buttonTarget.setAttribute("aria-expanded", "true");
-    this.focusItem(this.items[0]);
+  toggled(event) {
+    const open = event.newState === "open";
+    this.buttonTarget.setAttribute("aria-expanded", String(open));
+    if (open) this.focusItem(this.items[0]);
   }
 
   close() {
-    this.contentTarget.classList.add("hidden");
-    this.buttonTarget.setAttribute("aria-expanded", "false");
-  }
-
-  clickOutside(event) {
-    if (this.isOpen && !this.element.contains(event.target)) this.close();
+    if (this.isOpen) this.contentTarget.hidePopover();
   }
 
   keydown(event) {
     if (event.key === "Escape") {
       if (this.isOpen) {
+        event.preventDefault();
         this.close();
         this.buttonTarget.focus();
       }

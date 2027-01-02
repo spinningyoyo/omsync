@@ -20,19 +20,19 @@
    downward panel would be off screen). trigger_icon replaces the ellipsis of the icon trigger, and
    trigger_class its classes, which then draw the icon at 16 pixels. #}
 {% macro menu(id, label, placement="bottom-end", trigger=none, trigger_icon="ellipsis-vertical", trigger_class=none) -%}
-{%- set panel_place = {"bottom-end": "right-0 top-full mt-3", "bottom-start": "left-0 top-full mt-3", "right-end": "left-full bottom-0 ml-3"}[placement] -%}
-<div class="relative inline-block" data-controller="menu" data-action="keydown->menu#keydown click@window->menu#clickOutside">
+{%- set panel_place = {"bottom-end": "anchored-popover--end", "bottom-start": "anchored-popover--start", "right-end": "anchored-popover--right-end"}[placement] -%}
+<div class="inline-block" data-controller="menu" data-action="keydown->menu#keydown">
   {%- if trigger %}
-  <button type="button" class="inline-flex items-center gap-1 h-9 px-3 rounded-lg text-sm font-medium text-primary hover:bg-container-inset-hover focus-ring cursor-pointer" aria-label="{{ trigger }}" aria-haspopup="menu" aria-expanded="false" aria-controls="{{ id }}" data-menu-target="button" data-action="menu#toggle">
+  <button type="button" popovertarget="{{ id }}" style="anchor-name: --anchor-{{ id }}" class="inline-flex items-center gap-1 h-9 px-3 rounded-lg text-sm font-medium text-primary hover:bg-container-inset-hover focus-ring cursor-pointer" aria-label="{{ trigger }}" aria-haspopup="menu" aria-expanded="false" aria-controls="{{ id }}" data-menu-target="button">
     <span class="min-w-0 truncate">{{ trigger }}</span>
     {{ icon("chevron-down", 16, "text-secondary") }}
   </button>
   {%- else %}
-  <button type="button" class="{{ trigger_class or 'inline-flex items-center justify-center w-9 h-9 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg hover:bg-container-inset-hover focus-ring cursor-pointer' }}" aria-label="{{ label }}" aria-haspopup="menu" aria-expanded="false" aria-controls="{{ id }}" data-menu-target="button" data-action="menu#toggle">
+  <button type="button" popovertarget="{{ id }}" style="anchor-name: --anchor-{{ id }}" class="{{ trigger_class or 'inline-flex items-center justify-center w-9 h-9 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg hover:bg-container-inset-hover focus-ring cursor-pointer' }}" aria-label="{{ label }}" aria-haspopup="menu" aria-expanded="false" aria-controls="{{ id }}" data-menu-target="button">
     {{ icon(trigger_icon, 16 if trigger_class else 20, "text-secondary") }}
   </button>
   {%- endif %}
-  <div id="{{ id }}" role="menu" aria-label="{{ label }}" data-menu-target="content" data-action="click->menu#close" class="hidden absolute {{ panel_place }} z-50 px-2">
+  <div id="{{ id }}" popover="auto" role="menu" aria-label="{{ label }}" data-menu-target="content" data-action="toggle->menu#toggled click->menu#close" class="anchored-popover {{ panel_place }} px-2" style="position-anchor: --anchor-{{ id }}">
     <div class="min-w-[200px] shadow-border-lg bg-container rounded-lg">
       <div class="py-1">
         {{ caller() }}

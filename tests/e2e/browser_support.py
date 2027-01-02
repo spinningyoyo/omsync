@@ -119,6 +119,7 @@ def expect_on_top(locator: Locator) -> None:
                     if (r.top < p.top - 1 || r.bottom > p.bottom + 1 ||
                         r.left < p.left - 1 || r.right > p.right + 1) return "clipped";
                 }
+                if (node.matches?.(":popover-open, dialog:modal")) break;
                 node = node.parentElement;
             }
             return hit && (el === hit || el.contains(hit)) ? "ok" : "covered";

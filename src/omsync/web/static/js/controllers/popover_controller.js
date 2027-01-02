@@ -7,32 +7,25 @@ export default class extends Controller {
   static targets = ["button", "panel"];
 
   get isOpen() {
-    return !this.panelTarget.hidden;
-  }
-
-  toggle() {
-    this.setOpen(!this.isOpen);
+    return this.panelTarget.matches(":popover-open");
   }
 
   open() {
-    this.setOpen(true);
+    if (!this.isOpen) this.panelTarget.showPopover();
     this.panelTarget.querySelector("[data-autofocus]")?.focus();
   }
 
-  setOpen(open) {
-    this.panelTarget.hidden = !open;
+  toggled(event) {
+    const open = event.newState === "open";
     this.buttonTarget.setAttribute("aria-expanded", String(open));
-  }
-
-  clickOutside(event) {
-    if (this.isOpen && !this.element.contains(event.target)) this.setOpen(false);
+    if (open) this.panelTarget.querySelector("[data-autofocus]")?.focus();
   }
 
   keydown(event) {
     if (event.key !== "Escape" || !this.isOpen) return;
     event.preventDefault();
     event.stopPropagation();
-    this.setOpen(false);
+    this.panelTarget.hidePopover();
     this.buttonTarget.focus();
   }
 }

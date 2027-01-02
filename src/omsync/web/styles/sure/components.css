@@ -250,4 +250,35 @@
     background-size: 32px 100%, 32px 100%, 12px 100%, 12px 100%;
     background-attachment: local, local, scroll, scroll;
   }
+
+  /* Top-layer popovers and menus anchored to their trigger via the HTML Popover API and CSS
+     Anchor Positioning, so scrolling tables never clip them and they flip at viewport edges. */
+  .anchored-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    overflow: visible;
+    color: inherit;
+    background: transparent;
+  }
+
+  .anchored-popover--start {
+    position-area: bottom span-right;
+    margin-block: 0.25rem;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+
+  .anchored-popover--end {
+    position-area: bottom span-left;
+    margin-block: 0.25rem;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+
+  .anchored-popover--right-end {
+    position-area: right span-top;
+    margin-inline: 0.5rem;
+    position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block;
+  }
 }

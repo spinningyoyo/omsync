@@ -126,16 +126,10 @@ export default class extends Controller {
     this.fieldInput(group.dataset.txnId, field)?.focus();
   }
 
-  clickOutside(event) {
-    const { target } = event;
-    this.element.querySelectorAll("[data-tag-popover], [data-memo-popover]").forEach((popover) => {
-      if (!popover.contains(target)) popover.remove();
-    });
-  }
-
   closeRowPopover(popover, restoreFocus = false) {
     const cell = popover.closest("td");
-    popover.remove();
+    if (popover.matches(":popover-open")) popover.hidePopover();
+    else popover.remove();
     if (restoreFocus) cell?.querySelector("button")?.focus();
   }
 
@@ -200,9 +194,13 @@ export default class extends Controller {
     const target = event.detail?.target;
     const opened = target?.querySelector?.("[data-tag-popover], [data-memo-popover]");
     if (opened) {
-      this.element.querySelectorAll("[data-tag-popover], [data-memo-popover]").forEach((other) => {
-        if (other !== opened) other.remove();
+      if (typeof opened.showPopover === "function" && !opened.matches(":popover-open")) {
+        opened.showPopover();
+      }
+      opened.addEventListener("toggle", (e) => {
+        if (e.newState === "closed") opened.remove();
       });
+      opened.querySelector("[autofocus], [data-autofocus]")?.focus();
     }
     this.focusAutofocus();
   }

@@ -160,3 +160,8 @@
 .icon-tip[aria-expanded="true"]::after {
   opacity: 0;
 }
+
+/* Unlayered so closed popovers stay hidden even when they carry Tailwind display utilities. */
+.anchored-popover:not(:popover-open) {
+  display: none;
+}

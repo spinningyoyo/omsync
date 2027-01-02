@@ -141,9 +141,10 @@
     <span class="payee-text" title="{{ row.payee }}">{{ row.payee }}</span>
   </td>
   <td class="tags" data-field="tags" data-txn-id="{{ row.id }}">
-    <div class="relative inline-flex items-center w-full">
+    <div class="inline-flex items-center w-full">
       <button type="button"
               class="group/tag inline-flex items-center gap-1.5 min-h-[1.5rem] max-w-full rounded-md px-1 py-0.5 text-left hover:bg-container-inset focus-ring cursor-pointer"
+              style="anchor-name: --tag-anchor-{{ row.id }}"
               hx-get="/transactions/{{ row.id }}/tags/popover"
               hx-include="#register-state"
               hx-target="#tag-popover-{{ row.id }}"
@@ -160,7 +161,7 @@
         <span class="text-xs text-secondary opacity-0 group-hover/tag:opacity-100 transition-opacity">+ Tag</span>
         {%- endif %}
       </button>
-      <div id="tag-popover-{{ row.id }}" class="absolute left-0 top-full mt-1 z-30"></div>
+      <div id="tag-popover-{{ row.id }}" class="contents"></div>
     </div>
   </td>
   {{ cell_input(row, "category", categories, autofocus=focus_field == "category") }}
@@ -176,7 +177,7 @@
       {{ link_menu(row) }}
       <button type="button" class="split-btn" data-action="click->register#openSplitFromButton" data-txn-id="{{ row.id }}" aria-label="Split {{ row.payee }}" title="Split"><span class="split-glyph" aria-hidden="true"></span></button>
     </div>
-    <div id="memo-popover-{{ row.id }}" class="relative text-left"></div>
+    <div id="memo-popover-{{ row.id }}" class="contents"></div>
   </td>
 </tr>
 {%- for line in row.splits %}
