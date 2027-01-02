@@ -59,13 +59,14 @@ def plan_bulk(
     set_memo: str | None = None,
     add_tag_id: int | None = None,
     remove_tag_id: int | None = None,
+    clear_tags: bool = False,
 ) -> BulkPlan:
     """Plan one change to many transactions. Writes nothing.
 
-    Choose exactly one change: set_category_id, clear_category, set_memo, add_tag_id, or
-    remove_tag_id. A blank set_memo clears the memo. Raises ValueError for a choice that is
-    missing or doubled, or for an entity that does not exist or is hidden. Raises LookupError
-    for a transaction that does not exist.
+    Choose exactly one change: set_category_id, clear_category, set_memo, add_tag_id,
+    remove_tag_id, or clear_tags. A blank set_memo clears the memo. Raises ValueError for a choice
+    that is missing or doubled, or for an entity that does not exist or is hidden. Raises
+    LookupError for a transaction that does not exist.
     """
     ids = sorted(set(txn_ids))
     if not ids:
@@ -79,6 +80,7 @@ def plan_bulk(
             set_memo is not None,
             add_tag_id is not None,
             remove_tag_id is not None,
+            clear_tags,
         )
         if a
     )
@@ -106,6 +108,8 @@ def plan_bulk(
         return _plan_memo(session, ids, rows, set_memo)
     if add_tag_id is not None:
         return _plan_tag(session, ids, add_tag_id, add=True)
+    if clear_tags:
+        return _plan_clear_tags(session, ids)
     return _plan_tag(session, ids, remove_tag_id, add=False)  # type: ignore[arg-type]
 
 
@@ -203,6 +207,27 @@ def _plan_tag(session: Session, ids: list[int], tag_id: int, *, add: bool) -> Bu
     )
 
 
+def _plan_clear_tags(session: Session, ids: list[int]) -> BulkPlan:
+    rows = session.execute(
+        select(TransactionTag.transaction_id, TransactionTag.tag_id).where(
+            TransactionTag.transaction_id.in_(ids)
+        )
+    ).all()
+    pairs = [(txn_id, tag_id) for txn_id, tag_id in rows]
+    changes = link_changes(session, TransactionTag, remove=pairs)
+    changed_txns = len({txn_id for txn_id, _ in pairs})
+    return _plan(
+        session,
+        kind="bulk.tag",
+        label=f"Clear tags of {_count(changed_txns)}",
+        changes=changes,
+        field="tags",
+        skipped=0,
+        unchanged=len(ids) - changed_txns,
+        changed=changed_txns,
+    )
+
+
 def _plan(
     session: Session,
     *,
@@ -212,11 +237,13 @@ def _plan(
     field: str,
     skipped: int,
     unchanged: int,
+    changed: int | None = None,
 ) -> BulkPlan:
+    count = len(changes) if changed is None else changed
     summary = {
         "label": label,
         "field": field,
-        "changed": len(changes),
+        "changed": count,
         "skipped_split": skipped,
         "unchanged": unchanged,
     }
@@ -225,7 +252,7 @@ def _plan(
         kind=kind,
         label=label,
         preview=preview,
-        changed=len(changes),
+        changed=count,
         skipped_split=skipped,
         unchanged=unchanged,
     )

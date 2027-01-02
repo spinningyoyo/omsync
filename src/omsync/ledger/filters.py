@@ -52,13 +52,13 @@ FIELD_OPS: dict[str, tuple[str, ...]] = {
     "category": ("is", "is_not", "is_empty"),
     "tag": ("is", "is_not", "is_empty"),
     "amount": ("is", "gt", "lt", "between"),
-    "memo": ("contains", "is_empty"),
+    "memo": ("contains", "is_empty", "is_not_empty"),
     "origin": ("is",),
     "transaction": ("is",),
 }
 PICKED_FIELDS = frozenset({"transaction"})
 """Fields a link sets, such as the two transactions of a pair. The filter form never offers them."""
-VALUELESS_OPS = frozenset({"is_empty"})
+VALUELESS_OPS = frozenset({"is_empty", "is_not_empty"})
 MATCHES = ("all", "any")
 SEARCH_MAX = 200
 NAME_MAX = 60
@@ -389,6 +389,8 @@ def _amount_clause(op: str, value: Any) -> ColumnElement[bool]:
 def _memo_clause(op: str, value: Any) -> ColumnElement[bool]:
     if op == "is_empty":
         return or_(Transaction.memo.is_(None), func.trim(Transaction.memo) == "")
+    if op == "is_not_empty":
+        return and_(Transaction.memo.is_not(None), func.trim(Transaction.memo) != "")
     return Transaction.memo.icontains(value, autoescape=True)
 
 

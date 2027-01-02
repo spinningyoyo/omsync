@@ -27,8 +27,12 @@ flowchart LR
 
 ## Design decisions
 
-- **Only category, memo, counterparty, and splits are editable.** Date, account, and amount come
-  from the statement.
+- **Only category, memo, counterparty, tags, and splits are editable.** Date, account, and amount
+  come from the statement.
+- **Tag edits use one searchable picker.** You can search existing tags, create a new tag from the
+  same field, or clear all tags on a transaction. Bulk edits also clear tags as one undoable batch.
+- **Memo filters test text or presence.** You can filter transactions where the memo contains text,
+  is empty, or is not empty.
 
 ## Terms
 

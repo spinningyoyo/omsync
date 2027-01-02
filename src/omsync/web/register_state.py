@@ -332,7 +332,11 @@ def _named_chip_text(
 def _plain_chip_text(field: str, op: str, value: Any) -> str:
     """Words for the fields that need no names looked up."""
     if field == "memo":
-        return "Memo is empty" if op == "is_empty" else f"Memo contains “{value}”"
+        if op == "is_empty":
+            return "Memo is empty"
+        if op == "is_not_empty":
+            return "Memo is not empty"
+        return f"Memo contains “{value}”"
     if field == "transaction":
         return "1 linked transaction" if len(value) == 1 else f"{len(value)} linked transactions"
     return f"Origin is {value}"

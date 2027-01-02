@@ -78,6 +78,12 @@
 <form id="custom-range" class="flex flex-wrap items-center gap-x-2 gap-y-2 rounded-lg bg-surface-inset px-3 py-2 text-sm text-secondary" method="get" action="{{ action }}"
   data-controller="date-range" data-action="change->date-range#apply keydown.enter->date-range#applyNow">
   <input type="hidden" name="period" value="custom">
+  {%- for account_id in selection.account_ids|default(()) %}
+  <input type="hidden" name="account" value="{{ account_id }}">
+  {%- endfor %}
+  {%- for category_id in selection.category_ids|default(()) %}
+  <input type="hidden" name="category" value="{{ category_id }}">
+  {%- endfor %}
   {%- for tag_id in selection.tag_ids|default(()) %}
   <input type="hidden" name="tag" value="{{ tag_id }}">
   {%- endfor %}

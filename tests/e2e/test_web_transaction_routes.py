@@ -249,7 +249,7 @@ def test_tag_settings_and_register_tags(client_signed_in: TestClient, app: FastA
     # Register: the popover lists the tag, toggling puts it on and takes it off, and creating a tag
     # from the popover is one batch that one undo reverses.
     popover = client_signed_in.get(f"/transactions/{maple}/tags/popover")
-    assert "Tax" in popover.text and "New tag" in popover.text
+    assert "Tax" in popover.text and "Search or create tag" in popover.text
     on = client_signed_in.post(f"/transactions/{maple}/tags/toggle/{tax}")
     assert on.status_code == 200 and tags_of(maple) == ["Tax"]
     assert "Tags" in client_signed_in.get("/transactions").text

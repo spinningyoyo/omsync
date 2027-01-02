@@ -100,13 +100,22 @@
     {%- endfor %}
   </fieldset>
   {%- elif field == "tag" %}
-  <fieldset class="flex max-h-60 flex-col gap-1 overflow-y-auto text-sm text-primary" data-ops="is is_not"{{ op_hidden(values, "is is_not") }}>
+  <fieldset class="flex flex-col gap-2 text-sm text-primary" data-controller="tag-picker" data-ops="is is_not"{{ op_hidden(values, "is is_not") }}>
     <legend class="text-sm text-secondary">Tags</legend>
-    {%- for tag in state.tags %}
-    <label class="flex items-center gap-2"><input type="checkbox" name="tag_id" value="{{ tag.id }}"{% if tag.id in values.tag_ids %} checked{% endif %}{% if loop.first %} data-autofocus{% endif %}> <span class="size-2.5 shrink-0 rounded-full" style="background-color: {{ tag.color }};"></span> {{ tag.name }}</label>
-    {%- else %}
-    <p class="text-xs text-secondary">No tags yet.</p>
-    {%- endfor %}
+    {%- if state.tags %}
+    <label class="flex items-center gap-2 rounded-lg border border-secondary bg-container-inset px-2.5 py-1.5 focus-within:border-primary">
+      {{ icon("search", 14, "shrink-0 text-secondary") }}
+      <input type="search" placeholder="Search tags…" aria-label="Search tags" autocomplete="off" class="w-full min-w-0 bg-transparent text-xs text-primary placeholder:text-secondary focus:outline-none" data-tag-picker-target="search" data-action="input->tag-picker#filter" data-autofocus>
+    </label>
+    {%- endif %}
+    <div class="flex max-h-56 flex-col gap-1 overflow-y-auto">
+      {%- for tag in state.tags %}
+      <label class="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 hover:bg-container-hover" data-tag-item data-tag-name="{{ tag.name|lower }}"><input type="checkbox" name="tag_id" value="{{ tag.id }}"{% if tag.id in values.tag_ids %} checked{% endif %}> <span class="size-2.5 shrink-0 rounded-full" style="background-color: {{ tag.color }};"></span> <span class="truncate">{{ tag.name }}</span></label>
+      {%- else %}
+      <p class="text-xs text-secondary">No tags yet.</p>
+      {%- endfor %}
+      <p class="hidden text-xs text-secondary" data-tag-picker-target="noMatches">No matching tags.</p>
+    </div>
   </fieldset>
   {%- elif field == "payee" %}
   <label class="form-field"><span class="form-field__label">Text</span>

@@ -25,7 +25,7 @@ from omsync.web.register_state import (
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
 VALUE_ACTIONS = ("set_category", "set_memo", "add_tag", "remove_tag")
-ACTIONS = (*VALUE_ACTIONS, "clear_category")
+ACTIONS = (*VALUE_ACTIONS, "clear_category", "clear_tags")
 
 
 @router.post("/transactions/bulk/form", response_class=HTMLResponse)
@@ -149,6 +149,8 @@ def _plan(
         plan = plan_bulk(db, txn_ids, set_category_id=category_id)
     elif action == "clear_category":
         plan = plan_bulk(db, txn_ids, clear_category=True)
+    elif action == "clear_tags":
+        plan = plan_bulk(db, txn_ids, clear_tags=True)
     elif action == "add_tag":
         try:
             tag_id = int(value)

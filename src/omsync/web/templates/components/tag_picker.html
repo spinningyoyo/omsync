@@ -1,56 +1,94 @@
-{# The tag picker: every tag with a check for the ones that are on, and a way to create a tag.
-   Import with context.
+{# The tag picker: unified search + inline create, with dotless colored tag pills and optional
+   footer actions (Manage tags, Clear all). Import with context.
 
-   tag_picker posts at once. A choice posts to toggle_base/<tag id> and the name form posts to
-   create_url, and the reply replaces `target`. split_tag_picker is for a form that is not saved
-   yet, such as a line of the split editor: each choice is a checkbox that the form submits with
-   the line, in order, after a "-" that starts the line's tags. #}
+   tag_picker posts at once. A choice posts to toggle_base/<tag id> and the inline create form
+   posts to create_url, and the reply replaces `target`. split_tag_picker is for a form that is not
+   saved yet, such as a line of the split editor: each choice is a checkbox that the form submits
+   with the line, in order, after a "-" that starts the line's tags. #}
 {% from "components/button.html" import button %}
 {% from "components/popover.html" import popover with context %}
 {% from "components/icon.html" import icon with context %}
+{% from "components/pill.html" import tag_pill with context %}
 
-{# The name field, the palette, and the button that creates a tag. `color_name` is the name of the
-   palette's radios, which a form with several pickers keeps apart. #}
-{% macro new_tag_fields(name_name="name", color_name="color", button_attrs=none) -%}
-{#- A button with attrs is not a submit button, and its name field is not required, because the picker sits inside a form that has its own Save. -#}
+{# The inline create block revealed when the search input has text with no exact match. `button_attrs`
+   makes the Add button a non-submit button for pickers nested inside a larger form (split editor). #}
+{% macro _inline_create_fields(name_name="name", color_name="color", button_attrs=none) -%}
 {%- set preset = new_tag_color() -%}
-<div class="flex items-center gap-1.5">
-  <input type="text" name="{{ name_name }}" placeholder="New tag" aria-label="New tag name"{% if not button_attrs %} required{% endif %} autocomplete="off" class="form-field__input h-8 min-w-0 flex-1 rounded-md bg-container px-2.5 text-xs text-primary placeholder:text-secondary shadow-border-xs focus-ring">
-  {{ button("Add tag", variant="primary", size="sm", type="button" if button_attrs else "submit", class_="h-8 shrink-0", attrs=button_attrs) }}
+<input type="hidden" name="{{ name_name }}" value="" data-tag-picker-target="createName">
+<div class="flex items-center justify-between gap-2">
+  <span class="flex min-w-0 items-center gap-1.5 text-xs text-secondary">
+    <span class="shrink-0">Create</span>
+    <span class="inline-flex max-w-full min-w-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none"
+          data-tag-picker-target="createPreview"
+          style="background-color: {{ preset }}18; color: {{ preset }}; border-color: {{ preset }}38;">
+      <span class="min-w-0 truncate" data-tag-picker-target="createPreviewText"></span>
+    </span>
+  </span>
+  {{ button("Add", variant="primary", size="sm", type="button" if button_attrs else "submit", class_="h-7 shrink-0 px-2.5 text-xs", attrs=button_attrs) }}
 </div>
-<div class="flex items-center justify-between gap-1 px-1.5" role="radiogroup" aria-label="Tag color">
+<div class="flex items-center justify-between gap-1 px-0.5" role="radiogroup" aria-label="Tag color">
   {%- for c in tag_colors %}
   <label class="relative flex cursor-pointer items-center justify-center" title="{{ c }}">
-    <input type="radio" name="{{ color_name }}" value="{{ c }}" class="peer sr-only"{% if c == preset %} checked{% endif %}>
+    <input type="radio" name="{{ color_name }}" value="{{ c }}" class="peer sr-only" data-action="change->tag-picker#pickColor"{% if c == preset %} checked{% endif %}>
     <span class="size-3.5 rounded-full transition-transform peer-checked:scale-125 peer-checked:ring-2 peer-checked:ring-primary peer-checked:ring-offset-1" style="background-color: {{ c }};"></span>
   </label>
   {%- endfor %}
 </div>
 {%- endmacro %}
 
-{% macro tag_picker(tags, selected_ids, toggle_base, create_url, target, query="") -%}
-{#- Without create_url there is no name form. -#}
-<div class="flex flex-col gap-2" data-tag-picker>
+{% macro tag_picker(tags, selected_ids, toggle_base, create_url, target, query="", clear_url=none, show_manage=false) -%}
+<div class="flex flex-col gap-2" data-tag-picker data-controller="tag-picker">
+  <label class="flex items-center gap-2 rounded-lg border border-secondary bg-container-inset px-2.5 py-1.5 focus-within:border-primary">
+    {{ icon("search", 14, "shrink-0 text-secondary") }}
+    <input type="search"
+           placeholder="{{ 'Search or create tag…' if create_url else 'Search tags…' }}"
+           aria-label="{{ 'Search or create tag' if create_url else 'Search tags' }}"
+           autocomplete="off"
+           class="w-full min-w-0 bg-transparent text-xs text-primary placeholder:text-secondary focus:outline-none"
+           data-tag-picker-target="search"
+           data-action="input->tag-picker#filter keydown.enter->tag-picker#submitCreate">
+  </label>
+
   <div class="flex max-h-48 flex-col gap-0.5 overflow-y-auto" role="group" aria-label="Tags">
     {%- for tag in tags %}
     {%- set on = tag.id in selected_ids %}
     <button type="button" aria-pressed="{{ 'true' if on else 'false' }}"
-            class="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors {{ 'bg-container-inset font-medium text-primary' if on else 'text-secondary hover:bg-container-hover hover:text-primary' }}"
+            data-tag-item data-tag-name="{{ tag.name|lower }}"
+            class="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors {{ 'bg-container-inset font-medium text-primary' if on else 'text-secondary hover:bg-container-hover hover:text-primary' }}"
             hx-post="{{ toggle_base }}/{{ tag.id }}{{ query }}" hx-target="{{ target }}" hx-swap="outerHTML">
-      <span class="flex min-w-0 items-center gap-2">
-        <span class="size-2.5 shrink-0 rounded-full" style="background-color: {{ tag.color }};"></span>
-        <span class="truncate">{{ tag.name }}</span>
-      </span>
+      <span class="min-w-0 truncate">{{ tag_pill(tag.name, tag.color, size="sm", truncate=true) }}</span>
       {%- if on %}{{ icon("check", 14, "shrink-0 text-success") }}{% endif %}
     </button>
     {%- else %}
-    <p class="py-1 text-xs text-secondary">No tags yet. Add one below.</p>
+    <p class="px-1 py-1 text-xs text-secondary" data-tag-picker-target="emptyInitial">No tags yet.{% if create_url %} Type above to create one.{% endif %}</p>
     {%- endfor %}
+    <p class="hidden px-1 py-1 text-xs text-secondary" data-tag-picker-target="noMatches">No matching tags.</p>
   </div>
+
   {%- if create_url %}
-  <form class="flex flex-col gap-2 border-t border-subdued pt-2" hx-post="{{ create_url }}{{ query }}" hx-target="{{ target }}" hx-swap="outerHTML">
-    {{ new_tag_fields() }}
+  <form class="hidden flex-col gap-2 rounded-lg border border-subdued bg-container-inset p-2"
+        data-tag-picker-target="createBox"
+        hx-post="{{ create_url }}{{ query }}" hx-target="{{ target }}" hx-swap="outerHTML">
+    {{ _inline_create_fields() }}
   </form>
+  {%- endif %}
+
+  {%- if show_manage or (clear_url and selected_ids) %}
+  <div class="flex items-center justify-between gap-2 border-t border-subdued pt-2 text-xs">
+    {%- if show_manage %}
+    <a href="/settings/tags" class="inline-flex items-center gap-1.5 text-secondary hover:text-primary focus-ring rounded-sm">
+      {{ icon("sliders-horizontal", 14) }}
+      <span>Manage tags</span>
+    </a>
+    {%- else %}
+    <span></span>
+    {%- endif %}
+    {%- if clear_url and selected_ids %}
+    <button type="button"
+            class="cursor-pointer font-medium text-secondary hover:text-destructive focus-ring rounded-sm"
+            hx-post="{{ clear_url }}{{ query }}" hx-target="{{ target }}" hx-swap="outerHTML">Clear all</button>
+    {%- endif %}
+  </div>
   {%- endif %}
 </div>
 {%- endmacro %}
@@ -64,19 +102,30 @@
   {%- set summary %}<span class="max-w-[7rem] truncate" data-tag-picker-target="summary">{{ names|join(", ") if names else "Tags" }}</span>{% endset %}
   {%- call popover("split-tags-" ~ uid, "Tags of this line", trigger_html=summary, panel_class="w-64 p-3", class_="") %}
   <div class="flex flex-col gap-2">
+    <label class="flex items-center gap-2 rounded-lg border border-secondary bg-container-inset px-2.5 py-1.5 focus-within:border-primary">
+      {{ icon("search", 14, "shrink-0 text-secondary") }}
+      <input type="search"
+             placeholder="Search or create tag…"
+             aria-label="Search or create tag"
+             autocomplete="off"
+             class="w-full min-w-0 bg-transparent text-xs text-primary placeholder:text-secondary focus:outline-none"
+             data-tag-picker-target="search"
+             data-action="input->tag-picker#filter keydown.enter->tag-picker#submitCreate">
+    </label>
     <div class="flex max-h-40 flex-col gap-0.5 overflow-y-auto" role="group" aria-label="Tags">
       {%- for tag in tags %}
-      <label class="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-primary hover:bg-container-hover">
+      <label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-primary hover:bg-container-hover"
+             data-tag-item data-tag-name="{{ tag.name|lower }}">
         <input type="checkbox" name="tag" value="{{ tag.id }}" data-name="{{ tag.name }}"{% if tag.id in selected_ids %} checked{% endif %}>
-        <span class="size-2.5 shrink-0 rounded-full" style="background-color: {{ tag.color }};"></span>
-        <span class="truncate">{{ tag.name }}</span>
+        <span class="min-w-0 truncate">{{ tag_pill(tag.name, tag.color, size="sm", truncate=true) }}</span>
       </label>
       {%- else %}
-      <p class="py-1 text-xs text-secondary">No tags yet. Add one below.</p>
+      <p class="px-1 py-1 text-xs text-secondary" data-tag-picker-target="emptyInitial">No tags yet. Type above to create one.</p>
       {%- endfor %}
+      <p class="hidden px-1 py-1 text-xs text-secondary" data-tag-picker-target="noMatches">No matching tags.</p>
     </div>
-    <div class="flex flex-col gap-2 border-t border-subdued pt-2" data-tag-create>
-      {{ new_tag_fields("new_name_" ~ uid, "new_color_" ~ uid, {"hx-post": "/tags/split-picker?picker=" ~ uid, "hx-include": "closest [data-tag-picker]", "hx-target": "closest [data-tag-picker]", "hx-swap": "outerHTML"}) }}
+    <div class="hidden flex-col gap-2 rounded-lg border border-subdued bg-container-inset p-2" data-tag-create data-tag-picker-target="createBox">
+      {{ _inline_create_fields("new_name_" ~ uid, "new_color_" ~ uid, {"hx-post": "/tags/split-picker?picker=" ~ uid, "hx-include": "closest [data-tag-picker]", "hx-target": "closest [data-tag-picker]", "hx-swap": "outerHTML", "data-tag-picker-target": "createButton"}) }}
     </div>
   </div>
   {%- endcall %}

@@ -3,6 +3,33 @@
 import { Controller } from "/static/vendor/stimulus.js";
 
 export default class extends Controller {
+  static targets = ["search", "count", "headerCount", "empty"];
+
+  // Filters the tag list in place as the user types in the search bar.
+  filter() {
+    if (!this.hasSearchTarget) return;
+    const query = this.searchTarget.value.trim().toLowerCase();
+    const rows = [...this.element.querySelectorAll("[data-tag-row]")];
+    let visible = 0;
+    rows.forEach((row) => {
+      const match = !query || (row.dataset.tagName || "").includes(query);
+      row.classList.toggle("hidden", !match);
+      if (match) visible += 1;
+    });
+    if (this.hasCountTarget) {
+      const total = rows.length;
+      this.countTarget.textContent = query
+        ? `Showing ${visible} of ${total}`
+        : `${total} ${total === 1 ? "tag" : "tags"}`;
+    }
+    if (this.hasHeaderCountTarget) {
+      this.headerCountTarget.textContent = String(visible);
+    }
+    if (this.hasEmptyTarget) {
+      this.emptyTarget.classList.toggle("hidden", visible > 0);
+    }
+  }
+
   // Opens the dialog the button names. Its body is filled by the button's own request.
   openDialog(event) {
     const dialog = document.getElementById(event.currentTarget.dataset.dialogId);

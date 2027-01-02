@@ -6,17 +6,19 @@ account_page.py does for the account page. Rates arrive in basis points, so ever
 formatted here with integer arithmetic.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from urllib.parse import urlencode
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from omsync.core.money import format_cents
 from omsync.core.months import parse_day
-from omsync.ledger.categories import TYPE_LABELS
+from omsync.ledger.categories import NOT_IN_REPORTS, TYPE_LABELS, Category
 from omsync.ledger.filters import Condition, FilterSpec
 from omsync.ledger.preferences import joint_share_on
+from omsync.ledger.sources import Account, account_digits
 from omsync.ledger.spending import (
     PRESETS,
     TREND_MONTHS,
@@ -69,7 +71,17 @@ class Selection:
     start: str
     end: str
     error: str | None = None
-    tag_ids: tuple[int, ...] = ()  # report only lines that carry one of these tags; none means all
+    tag_ids: tuple[int, ...] = ()
+    account_ids: tuple[int, ...] = ()
+    category_ids: tuple[int, ...] = ()
+
+    @property
+    def has_filters(self) -> bool:
+        return bool(self.tag_ids or self.account_ids or self.category_ids)
+
+    @property
+    def filter_count(self) -> int:
+        return len(self.tag_ids) + len(self.account_ids) + len(self.category_ids)
 
 
 @dataclass(frozen=True)
@@ -99,6 +111,35 @@ class TagOption:
     name: str
     color: str
     selected: bool
+
+
+@dataclass(frozen=True)
+class AccountOption:
+    """One account the report can be limited to."""
+
+    id: int
+    name: str
+    digits: str
+    selected: bool
+
+
+@dataclass(frozen=True)
+class CategoryOption:
+    """One reportable category the report can be limited to."""
+
+    id: int
+    name: str
+    selected: bool
+
+
+@dataclass(frozen=True)
+class FilterChip:
+    """One active report filter chip with a direct link that removes it."""
+
+    kind: str
+    label: str
+    remove_href: str
+    color: str | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +195,10 @@ class ReportView:
     print_href: str = ""
     budget: BudgetCard | None = None
     tag_options: list[TagOption] = field(default_factory=list)
+    account_options: list[AccountOption] = field(default_factory=list)
+    category_options: list[CategoryOption] = field(default_factory=list)
+    filter_chips: list[FilterChip] = field(default_factory=list)
+    clear_filters_href: str = ""
 
 
 def select_period(key: str, start: str, end: str, today: date) -> Selection:
@@ -181,6 +226,8 @@ def state_query(selection: Selection) -> str:
     pairs = [("period", selection.key)]
     if selection.key == CUSTOM:
         pairs += [("start", selection.start), ("end", selection.end)]
+    pairs += [("account", account_id) for account_id in selection.account_ids]
+    pairs += [("category", category_id) for category_id in selection.category_ids]
     pairs += [("tag", tag_id) for tag_id in selection.tag_ids]
     return urlencode(pairs)
 
@@ -190,14 +237,49 @@ def build_report(db: Session, selection: Selection, *, today: date) -> ReportVie
     joint_share = joint_share_on(db)
     period = selection.period
     tag_ids = selection.tag_ids
-    result = summary(db, period, joint_share=joint_share, tag_ids=tag_ids)
-    categories = by_category(db, period, joint_share=joint_share, tag_ids=tag_ids)
+    account_ids = selection.account_ids
+    category_ids = selection.category_ids
+    result = summary(
+        db,
+        period,
+        joint_share=joint_share,
+        tag_ids=tag_ids,
+        account_ids=account_ids,
+        category_ids=category_ids,
+    )
+    categories = by_category(
+        db,
+        period,
+        joint_share=joint_share,
+        tag_ids=tag_ids,
+        account_ids=account_ids,
+        category_ids=category_ids,
+    )
     trend = monthly_trend(
-        db, TREND_MONTHS, end=period.end, joint_share=joint_share, tag_ids=tag_ids
+        db,
+        TREND_MONTHS,
+        end=period.end,
+        joint_share=joint_share,
+        tag_ids=tag_ids,
+        account_ids=account_ids,
+        category_ids=category_ids,
     )
     trend_rows = _trend_rows(trend)
-    uncategorized = uncategorized_total(db, period, joint_share=joint_share, tag_ids=tag_ids)
+    uncategorized = uncategorized_total(
+        db,
+        period,
+        joint_share=joint_share,
+        tag_ids=tag_ids,
+        account_ids=account_ids,
+        category_ids=category_ids,
+    )
     query = state_query(selection)
+    account_options = _account_options(db, account_ids)
+    category_options = _category_options(db, category_ids)
+    tag_options = [
+        TagOption(tag.id, tag.name, tag.color, tag.id in tag_ids) for tag in list_tags(db)
+    ]
+    clear_selection = replace(selection, account_ids=(), category_ids=(), tag_ids=())
     return ReportView(
         selection=selection,
         presets=_preset_links(selection),
@@ -217,13 +299,15 @@ def build_report(db: Session, selection: Selection, *, today: date) -> ReportVie
         trend_cells=[
             [row.month, row.income, row.expenses, row.net, row.rate] for row in trend_rows
         ],
-        categories=[_category_row(row, period, tag_ids) for row in categories],
+        categories=[_category_row(row, period, tag_ids, account_ids) for row in categories],
         uncategorized=money_html(uncategorized),
         print_href=f"/reports/print?{query}",
-        budget=budget_card(db, today=today),
-        tag_options=[
-            TagOption(tag.id, tag.name, tag.color, tag.id in tag_ids) for tag in list_tags(db)
-        ],
+        budget=None if selection.has_filters else budget_card(db, today=today),
+        tag_options=tag_options,
+        account_options=account_options,
+        category_options=category_options,
+        filter_chips=_filter_chips(selection, account_options, category_options, tag_options),
+        clear_filters_href=f"/reports?{state_query(clear_selection)}",
     )
 
 
@@ -261,13 +345,17 @@ def _range(period: Period) -> str:
 
 def _preset_links(selection: Selection) -> list[PresetLink]:
     links = []
-    tags = [("tag", tag_id) for tag_id in selection.tag_ids]
+    filters = (
+        [("account", account_id) for account_id in selection.account_ids]
+        + [("category", category_id) for category_id in selection.category_ids]
+        + [("tag", tag_id) for tag_id in selection.tag_ids]
+    )
     for key in (*PRESETS, CUSTOM):
         if key == CUSTOM:
             pairs = [("period", CUSTOM), ("start", selection.start), ("end", selection.end)]
         else:
             pairs = [("period", key)]
-        href = "/reports?" + urlencode(pairs + tags)
+        href = "/reports?" + urlencode(pairs + filters)
         links.append(
             PresetLink(
                 key=key,
@@ -277,6 +365,62 @@ def _preset_links(selection: Selection) -> list[PresetLink]:
             )
         )
     return links
+
+
+def _account_options(db: Session, selected_ids: tuple[int, ...]) -> list[AccountOption]:
+    selected = set(selected_ids)
+    rows = db.scalars(select(Account).order_by(Account.closed, func.lower(Account.name))).all()
+    return [
+        AccountOption(
+            row.id,
+            row.name,
+            account_digits(row.last4, row.alias_last4) if row.last4 else "",
+            row.id in selected,
+        )
+        for row in rows
+        if not row.closed or row.id in selected
+    ]
+
+
+def _category_options(db: Session, selected_ids: tuple[int, ...]) -> list[CategoryOption]:
+    selected = set(selected_ids)
+    rows = db.scalars(
+        select(Category)
+        .where(Category.type.notin_(NOT_IN_REPORTS))
+        .order_by(func.lower(Category.name))
+    ).all()
+    return [
+        CategoryOption(row.id, row.name, row.id in selected)
+        for row in rows
+        if not row.hidden or row.id in selected
+    ]
+
+
+def _filter_chips(
+    selection: Selection,
+    accounts: list[AccountOption],
+    categories: list[CategoryOption],
+    tags: list[TagOption],
+) -> list[FilterChip]:
+    chips: list[FilterChip] = []
+    for account in accounts:
+        if account.selected:
+            without = replace(
+                selection, account_ids=tuple(i for i in selection.account_ids if i != account.id)
+            )
+            chips.append(FilterChip("Account", account.name, f"/reports?{state_query(without)}"))
+    for category in categories:
+        if category.selected:
+            without = replace(
+                selection,
+                category_ids=tuple(i for i in selection.category_ids if i != category.id),
+            )
+            chips.append(FilterChip("Category", category.name, f"/reports?{state_query(without)}"))
+    for tag in tags:
+        if tag.selected:
+            without = replace(selection, tag_ids=tuple(i for i in selection.tag_ids if i != tag.id))
+            chips.append(FilterChip("Tag", tag.name, f"/reports?{state_query(without)}", tag.color))
+    return chips
 
 
 def _cards(result: Summary) -> list[CardView]:
@@ -387,7 +531,12 @@ def _trend_rows(points: list[MonthPoint]) -> list[TrendRow]:
     return rows
 
 
-def _category_row(row: CategoryLine, period: Period, tag_ids: tuple[int, ...]) -> CategoryRow:
+def _category_row(
+    row: CategoryLine,
+    period: Period,
+    tag_ids: tuple[int, ...],
+    account_ids: tuple[int, ...],
+) -> CategoryRow:
     share = row.share_bp
     change = "—" if row.change.pct_bp is None else signed_percent(row.change.pct_bp)
     return CategoryRow(
@@ -400,17 +549,24 @@ def _category_row(row: CategoryLine, period: Period, tag_ids: tuple[int, ...]) -
         # Spending that rose is bad news, so the tone is the reverse of a figure that rose.
         change_tone=_tone(row.change.delta_cents, good_when_up=False),
         spark=sparkline_points(row.monthly_cents),
-        href=_register_link(row.category_id, period, tag_ids),
+        href=_register_link(row.category_id, period, tag_ids, account_ids),
     )
 
 
-def _register_link(category_id: int, period: Period, tag_ids: tuple[int, ...]) -> str:
-    """The register, filtered to one category, the period, and the tags the report is limited to.
+def _register_link(
+    category_id: int,
+    period: Period,
+    tag_ids: tuple[int, ...],
+    account_ids: tuple[int, ...],
+) -> str:
+    """The register, filtered to one category, the period, and the report's active filters.
     The filter is always valid, so the register opens on exactly these rows."""
     conditions = [
         Condition("category", "is", (category_id,)),
         Condition("date", "between", (period.start, period.end)),
     ]
+    if account_ids:
+        conditions.append(Condition("account", "is", account_ids))
     if tag_ids:
         conditions.append(Condition("tag", "is", tag_ids))
     spec = FilterSpec(conditions=tuple(conditions))

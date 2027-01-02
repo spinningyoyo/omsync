@@ -36,6 +36,10 @@ flowchart LR
   counts as $60 of spending.
 - **Refund and P2P links remove no amount.** The category tells how the money counts.
 - **A refund decreases spending.** A positive amount in a spending category decreases that category.
+- **Report filters apply to every section.** You can filter Reports by accounts, categories, and
+  tags. Summary cards, monthly trends, category breakdowns, print views, and register drill-down
+  links use the same filters. Budget performance hides when filters are active, so unfiltered
+  budget totals do not appear beside filtered figures.
 - **Exports show full amounts.** They mark joint-account activity. omsync does not add full amounts
   and counted amounts together.
 

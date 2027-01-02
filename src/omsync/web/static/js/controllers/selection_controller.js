@@ -74,7 +74,8 @@ export default class extends Controller {
     if (!this.form) return;
     this.opener = event.currentTarget;
     this.actionInputTarget.value = action;
-    const url = action === "clear_category" ? "/transactions/bulk/preview" : "/transactions/bulk/form";
+    const url =
+      action === "clear_category" || action === "clear_tags" ? "/transactions/bulk/preview" : "/transactions/bulk/form";
     this.request(url);
   }
 

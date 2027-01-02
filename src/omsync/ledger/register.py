@@ -365,6 +365,26 @@ def toggle_transaction_tag(
     )
 
 
+def clear_transaction_tags(session: Session, txn_id: int, *, idempotency_key: str) -> Batch | None:
+    """Take every tag off a transaction, as one batch. Returns None when it has no tags."""
+    replay = applied_batch_for_key(session, idempotency_key)
+    if replay is not None:
+        return replay
+    current = _transaction_values(session, txn_id)
+    changes = retag_changes(session, TransactionTag, txn_id, ())
+    if not changes:
+        return None
+    return _write(
+        session,
+        kind="register.tags",
+        txn_id=txn_id,
+        field="tags",
+        label=f"Cleared tags from {current['payee']}",
+        changes=changes,
+        idempotency_key=idempotency_key,
+    )
+
+
 def create_tag_on_transaction(
     session: Session, txn_id: int, name: str, color: str, *, idempotency_key: str
 ) -> Batch:

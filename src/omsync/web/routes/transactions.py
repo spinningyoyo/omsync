@@ -20,6 +20,7 @@ from omsync.ledger.register import (
     categories,
     check_split_drafts,
     clear_splits,
+    clear_transaction_tags,
     create_tag_on_transaction,
     edit_memo,
     field_version,
@@ -671,6 +672,20 @@ def post_transaction_memo(
         batch_id=batch.id,
         account=account,
     )
+
+
+@router.post("/transactions/{txn_id}/tags/clear", response_class=HTMLResponse)
+def clear_tags_route(
+    request: Request,
+    db: DbSession,
+    txn_id: int,
+    from_detail: bool = False,
+    account: int | None = None,
+) -> HTMLResponse:
+    """Take every tag off one transaction, as one batch."""
+    row = _row_or_404(db, txn_id)
+    batch = clear_transaction_tags(db, row.id, idempotency_key=uuid4().hex)
+    return _tags_reply(request, db, txn_id, batch, "No tags to clear.", from_detail, account)
 
 
 @router.post("/transactions/{txn_id}/tags/toggle/{tag_id}", response_class=HTMLResponse)

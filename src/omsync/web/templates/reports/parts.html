@@ -10,6 +10,7 @@
 {% from "components/dialog.html" import dialog_panel with context %}
 {% from "components/menu.html" import menu_item with context %}
 {% from "components/popover.html" import popover with context %}
+{% from "components/pill.html" import tag_pill with context %}
 {% from "components/table.html" import table %}
 {% from "components/view_controls.html" import page_actions, custom_range_form with context %}
 {% from "layouts/shell_parts.html" import empty_state %}
@@ -46,30 +47,98 @@
 </div>
 {%- endmacro %}
 
-{# Limits the report to lines that carry any of the ticked tags. The form is a plain GET, so the
-   choice is in the address. It is not shown until a tag exists. #}
-{% macro tag_filter(view) -%}
-{%- if view.tag_options %}
-{%- set ticked = view.tag_options|selectattr("selected")|map(attribute="name")|list %}
-{%- call popover("tag-filter", "Tags", icon_name="tag", trigger_text=(ticked|join(", ") if ticked else "All tags"), panel_class="w-64 p-3") %}
+{# Consolidated report filters: accounts, categories, and tags in one popover. Plain GET form so
+   every filtered view is bookmarkable and works without JavaScript. #}
+{% macro report_filters(view) -%}
+{%- if view.account_options or view.category_options or view.tag_options %}
+{%- set count = view.selection.filter_count %}
+{%- set trigger %}<span class="whitespace-nowrap">Filters</span>{% if count %}<span class="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-medium leading-none text-inverse tabular-nums">{{ count }}</span>{% endif %}{% endset %}
+{%- call popover("report-filters", "Filters", icon_name="sliders-horizontal", trigger_html=trigger, panel_class="w-72 p-3") %}
 <form method="get" action="/reports" class="flex flex-col gap-3">
   <input type="hidden" name="period" value="{{ view.selection.key }}">
   {%- if view.selection.key == "custom" %}
   <input type="hidden" name="start" value="{{ view.selection.start }}">
   <input type="hidden" name="end" value="{{ view.selection.end }}">
   {%- endif %}
-  <div class="flex max-h-48 flex-col gap-0.5 overflow-y-auto" role="group" aria-label="Tags">
-    {%- for option in view.tag_options %}
-    <label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-primary hover:bg-container-hover">
-      <input type="checkbox" name="tag" value="{{ option.id }}"{% if option.selected %} checked{% endif %}>
-      <span class="size-2.5 shrink-0 rounded-full" style="background-color: {{ option.color }};"></span>
-      <span class="truncate">{{ option.name }}</span>
+
+  {%- if view.account_options %}
+  <fieldset class="flex flex-col gap-1">
+    <legend class="mb-1 text-xs font-medium text-secondary">Accounts</legend>
+    <div class="flex max-h-32 flex-col gap-0.5 overflow-y-auto">
+      {%- for option in view.account_options %}
+      <label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm text-primary hover:bg-container-hover">
+        <input type="checkbox" name="account" value="{{ option.id }}"{% if option.selected %} checked{% endif %}>
+        <span class="min-w-0 truncate">{{ option.name }}</span>
+        {%- if option.digits %}<span class="shrink-0 text-xs text-secondary">{{ option.digits }}</span>{% endif %}
+      </label>
+      {%- endfor %}
+    </div>
+  </fieldset>
+  {%- endif %}
+
+  {%- if view.category_options %}
+  <fieldset class="flex flex-col gap-1{% if view.account_options %} border-t border-subdued pt-2.5{% endif %}">
+    <legend class="mb-1 text-xs font-medium text-secondary">Categories</legend>
+    <div class="flex max-h-36 flex-col gap-0.5 overflow-y-auto">
+      {%- for option in view.category_options %}
+      <label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm text-primary hover:bg-container-hover">
+        <input type="checkbox" name="category" value="{{ option.id }}"{% if option.selected %} checked{% endif %}>
+        <span class="min-w-0 truncate">{{ option.name }}</span>
+      </label>
+      {%- endfor %}
+    </div>
+  </fieldset>
+  {%- endif %}
+
+  {%- if view.tag_options %}
+  <fieldset class="flex flex-col gap-1.5{% if view.account_options or view.category_options %} border-t border-subdued pt-2.5{% endif %}" data-controller="tag-picker">
+    <legend class="text-xs font-medium text-secondary">Tags</legend>
+    <label class="flex items-center gap-2 rounded-lg border border-secondary bg-container-inset px-2 py-1 focus-within:border-primary">
+      {{ icon("search", 14, "shrink-0 text-secondary") }}
+      <input type="search" placeholder="Search tags…" aria-label="Search tags" autocomplete="off" class="w-full min-w-0 bg-transparent text-xs text-primary placeholder:text-secondary focus:outline-none" data-tag-picker-target="search" data-action="input->tag-picker#filter">
     </label>
-    {%- endfor %}
+    <div class="flex max-h-32 flex-col gap-0.5 overflow-y-auto" role="group" aria-label="Tags">
+      {%- for option in view.tag_options %}
+      <label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm text-primary hover:bg-container-hover" data-tag-item data-tag-name="{{ option.name|lower }}">
+        <input type="checkbox" name="tag" value="{{ option.id }}"{% if option.selected %} checked{% endif %}>
+        <span class="min-w-0 truncate">{{ tag_pill(option.name, option.color, size="sm", truncate=true) }}</span>
+      </label>
+      {%- endfor %}
+      <p class="hidden px-2 py-1 text-xs text-secondary" data-tag-picker-target="noMatches">No matching tags.</p>
+    </div>
+  </fieldset>
+  {%- endif %}
+
+  <div class="flex items-center justify-between gap-2 border-t border-subdued pt-2.5">
+    {%- if count %}
+    <a href="{{ view.clear_filters_href }}" class="text-xs text-secondary hover:text-primary focus-ring rounded-sm">Clear all</a>
+    {%- else %}
+    <span></span>
+    {%- endif %}
+    {{ button("Show", variant="primary", size="sm", type="submit") }}
   </div>
-  {{ button("Show", variant="primary", size="sm", type="submit") }}
 </form>
 {%- endcall %}
+{%- endif %}
+{%- endmacro %}
+
+{# Active filter chips shown under the Reports header when any account, category, or tag is chosen. #}
+{% macro active_filter_chips(view) -%}
+{%- if view.filter_chips %}
+<div class="flex flex-wrap items-center gap-2" aria-label="Active report filters">
+  {%- for chip in view.filter_chips %}
+  <span class="inline-flex items-center gap-1.5 rounded-full border border-secondary bg-container pl-3 pr-1.5 py-1 text-sm text-primary">
+    <span class="text-secondary">{{ chip.kind }}:</span>
+    {%- if chip.color %}
+    {{ tag_pill(chip.label, chip.color, size="xs") }}
+    {%- else %}
+    <span class="font-medium">{{ chip.label }}</span>
+    {%- endif %}
+    <a href="{{ chip.remove_href }}" class="inline-flex items-center justify-center rounded-full p-0.5 text-secondary hover:text-primary focus-ring" aria-label="Remove {{ chip.kind|lower }} filter: {{ chip.label }}">{{ icon("x", 14) }}</a>
+  </span>
+  {%- endfor %}
+  <a href="{{ view.clear_filters_href }}" class="whitespace-nowrap text-sm text-secondary underline focus-ring rounded-sm">Clear filters</a>
+</div>
 {%- endif %}
 {%- endmacro %}
 
@@ -217,7 +286,9 @@
   {{ summary_cards(view) }}
   {{ trend_card(view) }}
   {{ breakdown_card(view) }}
+  {%- if not view.selection.has_filters %}
   {{ budget_card(view) }}
+  {%- endif %}
   {%- else %}
   {{ empty_state("No transactions yet", "Import statements in Settings.") }}
   {%- endif %}

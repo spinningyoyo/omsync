@@ -172,13 +172,37 @@ class ReportLine:
 
 
 def summary(
-    session: Session, period: Period, *, joint_share: bool, tag_ids: Sequence[int] = ()
+    session: Session,
+    period: Period,
+    *,
+    joint_share: bool,
+    tag_ids: Sequence[int] = (),
+    account_ids: Sequence[int] = (),
+    category_ids: Sequence[int] = (),
 ) -> Summary:
     """Income, expenses, net, and savings rate for the period, against the previous period. With
-    `tag_ids`, only lines that carry one of those tags count (see report_lines)."""
+    `tag_ids`, `account_ids`, or `category_ids`, only matching lines count (see report_lines)."""
     prior_period = period.previous()
-    figures = _figures(report_lines(session, period, joint_share=joint_share, tag_ids=tag_ids))
-    prior = _figures(report_lines(session, prior_period, joint_share=joint_share, tag_ids=tag_ids))
+    figures = _figures(
+        report_lines(
+            session,
+            period,
+            joint_share=joint_share,
+            tag_ids=tag_ids,
+            account_ids=account_ids,
+            category_ids=category_ids,
+        )
+    )
+    prior = _figures(
+        report_lines(
+            session,
+            prior_period,
+            joint_share=joint_share,
+            tag_ids=tag_ids,
+            account_ids=account_ids,
+            category_ids=category_ids,
+        )
+    )
     savings_delta = None
     if figures.savings_rate_bp is not None and prior.savings_rate_bp is not None:
         savings_delta = figures.savings_rate_bp - prior.savings_rate_bp
@@ -196,17 +220,42 @@ def summary(
 
 
 def by_category(
-    session: Session, period: Period, *, joint_share: bool, tag_ids: Sequence[int] = ()
+    session: Session,
+    period: Period,
+    *,
+    joint_share: bool,
+    tag_ids: Sequence[int] = (),
+    account_ids: Sequence[int] = (),
+    category_ids: Sequence[int] = (),
 ) -> list[CategoryLine]:
     """Spending by category for the period, largest first. Categories with spending in either the
     period or the previous one are listed. Their amounts add up to the period's expenses. With
-    `tag_ids`, only lines that carry one of those tags count (see report_lines)."""
+    `tag_ids`, `account_ids`, or `category_ids`, only matching lines count (see report_lines)."""
     prior_period = period.previous()
     months = _month_starts(period.end, SPARK_MONTHS)
-    current = report_lines(session, period, joint_share=joint_share, tag_ids=tag_ids)
-    prior = report_lines(session, prior_period, joint_share=joint_share, tag_ids=tag_ids)
+    current = report_lines(
+        session,
+        period,
+        joint_share=joint_share,
+        tag_ids=tag_ids,
+        account_ids=account_ids,
+        category_ids=category_ids,
+    )
+    prior = report_lines(
+        session,
+        prior_period,
+        joint_share=joint_share,
+        tag_ids=tag_ids,
+        account_ids=account_ids,
+        category_ids=category_ids,
+    )
     recent = report_lines(
-        session, Period(months[0], month_end(months[-1])), joint_share=joint_share, tag_ids=tag_ids
+        session,
+        Period(months[0], month_end(months[-1])),
+        joint_share=joint_share,
+        tag_ids=tag_ids,
+        account_ids=account_ids,
+        category_ids=category_ids,
     )
 
     spent = _spending_by_category(current)
@@ -244,15 +293,22 @@ def monthly_trend(
     end: date,
     joint_share: bool,
     tag_ids: Sequence[int] = (),
+    account_ids: Sequence[int] = (),
+    category_ids: Sequence[int] = (),
 ) -> list[MonthPoint]:
     """Income, expenses, and net for each of the last `months` calendar months, oldest first.
     The last month is the one that contains `end`, and each month is counted in full. With
-    `tag_ids`, only lines that carry one of those tags count (see report_lines)."""
+    `tag_ids`, `account_ids`, or `category_ids`, only matching lines count (see report_lines)."""
     if months < 1:
         raise ValueError("a trend needs at least one month")
     starts = _month_starts(end, months)
     lines = report_lines(
-        session, Period(starts[0], month_end(starts[-1])), joint_share=joint_share, tag_ids=tag_ids
+        session,
+        Period(starts[0], month_end(starts[-1])),
+        joint_share=joint_share,
+        tag_ids=tag_ids,
+        account_ids=account_ids,
+        category_ids=category_ids,
     )
     by_month: dict[tuple[int, int], list[ReportLine]] = defaultdict(list)
     for line in lines:
@@ -286,11 +342,24 @@ def spending_by_month(
 
 
 def uncategorized_total(
-    session: Session, period: Period, *, joint_share: bool, tag_ids: Sequence[int] = ()
+    session: Session,
+    period: Period,
+    *,
+    joint_share: bool,
+    tag_ids: Sequence[int] = (),
+    account_ids: Sequence[int] = (),
+    category_ids: Sequence[int] = (),
 ) -> int:
     """The net outflow of the period's uncategorized lines, as a positive number like expenses.
     Uncategorized inflows reduce it. These lines are not in income or expenses."""
-    lines = report_lines(session, period, joint_share=joint_share, tag_ids=tag_ids)
+    lines = report_lines(
+        session,
+        period,
+        joint_share=joint_share,
+        tag_ids=tag_ids,
+        account_ids=account_ids,
+        category_ids=category_ids,
+    )
     return -sum(line.amount_cents for line in lines if line.category_id is None)
 
 
@@ -303,19 +372,26 @@ def has_transactions(session: Session) -> bool:
 
 
 def report_lines(
-    session: Session, period: Period, *, joint_share: bool, tag_ids: Sequence[int] = ()
+    session: Session,
+    period: Period,
+    *,
+    joint_share: bool,
+    tag_ids: Sequence[int] = (),
+    account_ids: Sequence[int] = (),
+    category_ids: Sequence[int] = (),
 ) -> list[ReportLine]:
     """Every counted line posted in the period, with explained amounts and joint share applied.
     Lines of a category that reports leave out are dropped here, so every figure shares one
     definition of a line.
 
-    With `tag_ids`, only lines that carry any of those tags are kept. A split line is kept when it
-    has the tag or its transaction has it, and a transaction without splits when it has the tag.
-    The amounts are worked out before the lines are chosen, so a kept line shows the same amount
-    as it does without the tags."""
+    With `tag_ids`, `account_ids`, or `category_ids`, only matching lines are kept. The amounts
+    are worked out before the lines are chosen, so a kept line shows the same amount as it does
+    without filters."""
     explained = explained_cents(session, period)
     tagged_txns, tagged_splits = _tagged(session, tag_ids)
-    split_rows = session.execute(
+    account_set = set(account_ids) if account_ids else None
+    category_set = set(category_ids) if category_ids else None
+    split_query = (
         select(
             Split.id.label("split_id"),
             Split.transaction_id,
@@ -330,8 +406,8 @@ def report_lines(
         .join(Account, Account.id == Transaction.account_id)
         .outerjoin(Category, Category.id == Split.category_id)
         .where(Transaction.posted_on >= period.start, Transaction.posted_on <= period.end)
-    ).all()
-    txn_rows = session.execute(
+    )
+    txn_query = (
         select(
             Transaction.id,
             Transaction.posted_on,
@@ -345,7 +421,12 @@ def report_lines(
         .join(Account, Account.id == Transaction.account_id)
         .outerjoin(Category, Category.id == Transaction.category_id)
         .where(Transaction.posted_on >= period.start, Transaction.posted_on <= period.end)
-    ).all()
+    )
+    if account_set is not None:
+        split_query = split_query.where(Transaction.account_id.in_(account_set))
+        txn_query = txn_query.where(Transaction.account_id.in_(account_set))
+    split_rows = session.execute(split_query).all()
+    txn_rows = session.execute(txn_query).all()
 
     splits_of: dict[int, list[Row]] = defaultdict(list)
     for split in split_rows:
@@ -368,7 +449,11 @@ def report_lines(
             for part, share in zip(parts, shares, strict=True)
             if tagged_txns is None or row.id in tagged_txns or part.split_id in tagged_splits
         ]
-    return [line for line in lines if _counts(line)]
+    return [
+        line
+        for line in lines
+        if _counts(line) and (category_set is None or line.category_id in category_set)
+    ]
 
 
 def _tagged(session: Session, tag_ids: Sequence[int]) -> tuple[set[int] | None, set[int]]:

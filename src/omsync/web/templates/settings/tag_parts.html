@@ -12,18 +12,27 @@
 {%- endmacro %}
 
 {% macro tag_list(tags) -%}
-<section id="tag-list" class="rounded-xl bg-container p-4 shadow-border-xs" aria-label="Tags"
+<section id="tag-list" class="flex flex-col gap-4 rounded-xl bg-container p-4 shadow-border-xs" aria-label="Tags"
   hx-get="/settings/tags/list" hx-trigger="tags-changed from:body" hx-target="#tag-list" hx-swap="outerHTML">
   {%- if tags %}
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <label class="form-field w-64 max-w-full shrink-0 flex-row items-center gap-2 py-1.5">
+      {{ icon("search", 16, "shrink-0 text-secondary") }}
+      <input id="tags-search" type="search" placeholder="Search tags" aria-label="Search tags" autocomplete="off"
+             class="form-field__input placeholder:text-secondary placeholder-shown:opacity-100"
+             data-tags-target="search" data-action="input->tags#filter search->tags#filter">
+    </label>
+    <p class="text-xs text-secondary tabular-nums" data-tags-target="count">{{ tags|length }} {{ "tag" if tags|length == 1 else "tags" }}</p>
+  </div>
   <div class="space-y-1 rounded-xl bg-container-inset p-1">
     <div class="flex items-center gap-1.5 px-4 py-2 text-xs font-medium uppercase text-secondary">
       <p>Tags</p>
       <span class="text-subdued" aria-hidden="true">&middot;</span>
-      <p>{{ tags|length }}</p>
+      <p data-tags-target="headerCount">{{ tags|length }}</p>
     </div>
     <ul class="divide-y divide-subdued rounded-lg bg-container shadow-border-xs">
       {%- for tag in tags %}
-      <li id="tag-{{ tag.id }}" class="flex items-center justify-between gap-3 p-4 first:rounded-t-lg last:rounded-b-lg hover:bg-surface-hover">
+      <li id="tag-{{ tag.id }}" data-tag-row data-tag-name="{{ tag.name|lower }}" class="flex items-center justify-between gap-3 p-4 first:rounded-t-lg last:rounded-b-lg hover:bg-surface-hover">
         <div class="flex min-w-0 items-center gap-3">
           {{ tag_pill(tag.name, tag.color, size="md", truncate=true) }}
           <span class="shrink-0 text-xs text-secondary tabular-nums">{{ tag.count }} {{ "transaction" if tag.count == 1 else "transactions" }}</span>
@@ -38,6 +47,7 @@
         </span>
       </li>
       {%- endfor %}
+      <li class="hidden p-8 text-center text-sm text-secondary" data-tags-target="empty">No tags match your search.</li>
     </ul>
   </div>
   {%- else %}

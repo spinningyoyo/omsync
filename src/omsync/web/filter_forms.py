@@ -28,7 +28,7 @@ OP_LABELS: dict[str, dict[str, str]] = {
     "category": {"is": "is", "is_not": "is not", "is_empty": "is empty"},
     "tag": {"is": "is", "is_not": "is not", "is_empty": "is untagged"},
     "amount": {"is": "is", "gt": "is greater than", "lt": "is less than", "between": "is between"},
-    "memo": {"contains": "contains", "is_empty": "is empty"},
+    "memo": {"contains": "contains", "is_empty": "is empty", "is_not_empty": "is not empty"},
     "origin": {"is": "is"},
     "transaction": {"is": "is"},
 }
@@ -134,7 +134,7 @@ def _id_condition(field_name: str, op: str, values: FormValues) -> Condition:
 
 
 def _text_condition(field_name: str, op: str, values: FormValues) -> Condition:
-    if op == "is_empty":
+    if op in ("is_empty", "is_not_empty"):
         return Condition(field_name, op)
     return Condition(field_name, op, _required(values.value, "some text"))
 
