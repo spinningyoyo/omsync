@@ -4,7 +4,7 @@ Only matched charges count. A receipt paid elsewhere, or one that matches no tra
 not apply with a keyword either, so its items are not listed.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from omsync.core.settings import Settings
 from omsync.ledger.models import Account, Category, CategoryOrigin, Split, Transaction
 from omsync.receipts.apply import keyword_categories
-from omsync.receipts.match import MatchOutcome
+from omsync.receipts.match import MatchOutcome, MatchStatus
 from omsync.receipts.model import ReceiptItem
 from omsync.receipts.service import run_vendor
 from omsync.receipts.vendors import get_vendor
@@ -108,6 +108,57 @@ def waiting_items(
 
 
 @dataclass(frozen=True)
+class ReceiptStatusSummary:
+    """Receipt-level match status derived from its charge outcomes."""
+
+    key: str
+    label: str
+    tone: str
+    reasons: tuple[str, ...] = ()
+
+    @property
+    def reason_text(self) -> str:
+        return "; ".join(self.reasons)
+
+
+RECEIPT_STATUS_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("all", "All statuses"),
+    ("applied", "Applied"),
+    ("matched", "Matched"),
+    ("unmatched", "Unmatched"),
+    ("ambiguous", "Ambiguous"),
+    ("unknown_payer", "Unknown card"),
+    ("incomplete", "Incomplete"),
+    ("changed", "Changed"),
+    ("paid_elsewhere", "Paid elsewhere"),
+    ("no_card", "No card charge"),
+)
+
+
+def summarize_receipt_status(outcomes: Sequence[MatchOutcome]) -> ReceiptStatusSummary:
+    """Collapse a receipt's charge outcomes into one clear status and its reasons."""
+    statuses = [o.status for o in outcomes]
+    reasons = tuple(dict.fromkeys(o.reason for o in outcomes if o.reason))
+    if statuses and all(s is MatchStatus.already_applied for s in statuses):
+        return ReceiptStatusSummary("applied", "Applied", "green")
+    if any(s is MatchStatus.matched for s in statuses):
+        return ReceiptStatusSummary("matched", "Matched", "blue")
+    if any(s is MatchStatus.changed_since_applied for s in statuses):
+        return ReceiptStatusSummary("changed", "Changed", "amber", reasons)
+    if any(s is MatchStatus.ambiguous for s in statuses):
+        return ReceiptStatusSummary("ambiguous", "Ambiguous", "amber", reasons)
+    if any(s is MatchStatus.unmatched for s in statuses):
+        return ReceiptStatusSummary("unmatched", "Unmatched", "red", reasons)
+    if any(s is MatchStatus.unknown_payer for s in statuses):
+        return ReceiptStatusSummary("unknown_payer", "Unknown card", "amber", reasons)
+    if any(s is MatchStatus.insufficient for s in statuses):
+        return ReceiptStatusSummary("incomplete", "Incomplete", "amber", reasons)
+    if any(s is MatchStatus.paid_elsewhere for s in statuses):
+        return ReceiptStatusSummary("paid_elsewhere", "Paid elsewhere", "gray", reasons)
+    return ReceiptStatusSummary("no_card", "No card charge", "gray", reasons)
+
+
+@dataclass(frozen=True)
 class ReceiptDetail:
     """A receipt and its lines, with the transactions its charges matched, if any. total_cents has
     the sign of the lines, so a refund's total is what came back."""
@@ -119,6 +170,7 @@ class ReceiptDetail:
     total_cents: int
     lines: tuple[SourceLine, ...]
     sources: tuple[ItemSource, ...]
+    status: ReceiptStatusSummary = ReceiptStatusSummary("unmatched", "Unmatched", "red")
 
     @property
     def tax_cents(self) -> int:
@@ -162,6 +214,7 @@ def receipt_detail(
             for item in [*receipt.items, *offsets]
         ),
         sources=tuple(sources),
+        status=summarize_receipt_status(outcomes),
     )
 
 

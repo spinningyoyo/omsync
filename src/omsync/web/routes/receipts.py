@@ -12,10 +12,14 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
 from omsync.core.settings import Settings
-from omsync.receipts.match import MatchStatus
+from omsync.receipts.match import MatchOutcome
 from omsync.receipts.model import Receipt
 from omsync.receipts.service import registered_vendors, run_vendor
-from omsync.receipts.triage import receipt_detail
+from omsync.receipts.triage import (
+    RECEIPT_STATUS_OPTIONS,
+    receipt_detail,
+    summarize_receipt_status,
+)
 from omsync.receipts.vendors import get_vendor
 from omsync.web.deps import get_db
 from omsync.web.routes.counterparty import back_href
@@ -35,19 +39,13 @@ class ReceiptRow:
     purchased_on: date
     total_cents: int
     is_refund: bool
-    status: str  # "applied", "matched", "unmatched"
-    status_label: str  # "Applied", "Matched", "Unmatched"
+    status: str
+    status_label: str
+    status_tone: str
+    status_reason: str
     item_count: int
     item_preview: str
     href: str
-
-
-def _status_for(statuses: list[MatchStatus]) -> tuple[str, str]:
-    if statuses and all(s is MatchStatus.already_applied for s in statuses):
-        return "applied", "Applied"
-    if any(s is MatchStatus.matched for s in statuses):
-        return "matched", "Matched"
-    return "unmatched", "Unmatched"
 
 
 def _item_preview(receipt: Receipt) -> tuple[int, str]:
@@ -69,11 +67,11 @@ def _gather_receipt_rows(db: Session, settings: Settings, today: date) -> list[R
         if report.match is None:
             continue
 
-        status_by_receipt: dict[str, list[MatchStatus]] = {}
+        outcomes_by_receipt: dict[str, list[MatchOutcome]] = {}
         receipts_by_id: dict[str, Receipt] = {}
 
         for outcome in report.match.outcomes:
-            status_by_receipt.setdefault(outcome.receipt.receipt_id, []).append(outcome.status)
+            outcomes_by_receipt.setdefault(outcome.receipt.receipt_id, []).append(outcome)
             receipts_by_id[outcome.receipt.receipt_id] = outcome.receipt
 
         for receipt_id, receipt in receipts_by_id.items():
@@ -82,7 +80,7 @@ def _gather_receipt_rows(db: Session, settings: Settings, today: date) -> list[R
                 continue
             seen.add(key)
 
-            status, status_label = _status_for(status_by_receipt.get(receipt_id, []))
+            summary = summarize_receipt_status(outcomes_by_receipt.get(receipt_id, ()))
             item_count, preview = _item_preview(receipt)
             total_cents = -receipt.total_cents if receipt.is_refund else receipt.total_cents
 
@@ -95,8 +93,10 @@ def _gather_receipt_rows(db: Session, settings: Settings, today: date) -> list[R
                     purchased_on=receipt.purchased_on,
                     total_cents=total_cents,
                     is_refund=receipt.is_refund,
-                    status=status,
-                    status_label=status_label,
+                    status=summary.key,
+                    status_label=summary.label,
+                    status_tone=summary.tone,
+                    status_reason=summary.reason_text,
                     item_count=item_count,
                     item_preview=preview,
                     href=f"/receipts/{vendor.key}/{receipt_id}",
@@ -174,12 +174,7 @@ def receipts_list_page(
             ("amount_desc", "Amount: High to low"),
             ("amount_asc", "Amount: Low to high"),
         ],
-        status_options=[
-            ("all", "All statuses"),
-            ("applied", "Applied"),
-            ("matched", "Matched"),
-            ("unmatched", "Unmatched"),
-        ],
+        status_options=list(RECEIPT_STATUS_OPTIONS),
     )
     return request.app.state.templates.TemplateResponse(
         request, "pages/receipts_list.html", context

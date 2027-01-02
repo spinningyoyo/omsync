@@ -2,6 +2,7 @@
 {% from "layouts/shell_parts.html" import page_header %}
 {% from "categories/parts.html" import triage_source %}
 {% from "components/button.html" import link_button %}
+{% from "components/pill.html" import pill %}
 
 {% block page %}
 <div class="flex flex-col gap-6">
@@ -15,11 +16,12 @@
   </ul>
   {%- else %}
   <section class="flex flex-col gap-2 rounded-lg bg-container-inset p-3 text-sm" aria-label="{{ title }}">
-    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span class="font-medium text-primary tabular-nums">{{ detail.purchased_on.isoformat() }}</span>
       <span class="text-secondary">{{ "Refund" if detail.is_refund else "Purchase" }} · {{ detail.receipt_id }}</span>
+      {{ pill(detail.status.label, tone=detail.status.tone) }}
     </div>
-    <p class="text-secondary">No transaction of yours matched this receipt.</p>
+    <p class="text-secondary">{{ detail.status.reason_text or "No transaction of yours matched this receipt." }}</p>
     <table class="w-full text-left">
       <caption class="sr-only">Lines of receipt {{ detail.receipt_id }}</caption>
       <tbody>

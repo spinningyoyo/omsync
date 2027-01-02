@@ -114,22 +114,16 @@
       <tbody>
         {%- for row in rows %}
         <tr class="hover:bg-container-inset/50 transition-colors">
-          <td class="px-4 py-3 whitespace-nowrap tabular-nums text-secondary">{{ row.purchased_on.isoformat() }}</td>
-          <td class="px-4 py-3 whitespace-nowrap">{{ pill(row.vendor_label, tone="violet", style="outline") }}</td>
-          <td class="px-4 py-3 whitespace-nowrap">{{ pill(row.account, tone="neutral", style="soft") }}</td>
-          <td class="px-4 py-3 whitespace-nowrap font-mono">
+          <td class="px-3 py-2.5 whitespace-nowrap tabular-nums text-secondary">{{ row.purchased_on.isoformat() }}</td>
+          <td class="px-3 py-2.5 whitespace-nowrap">{{ pill(row.vendor_label, tone="violet", style="outline") }}</td>
+          <td class="px-3 py-2.5 whitespace-nowrap">{{ pill(row.account, tone="neutral", style="soft") }}</td>
+          <td class="px-3 py-2.5 max-w-[11rem] truncate font-mono" title="{{ row.receipt_id }}">
             <a href="{{ row.href }}" class="font-medium text-primary hover:underline underline-offset-2">{{ row.receipt_id }}</a>
           </td>
-          <td class="px-4 py-3 max-w-xs truncate text-secondary" title="{{ row.item_preview }}">{{ row.item_preview }}</td>
-          <td class="px-4 py-3 whitespace-nowrap num font-medium text-primary tabular-nums">{{ row.total_cents|money }}</td>
-          <td class="px-4 py-3 whitespace-nowrap">
-            {%- if row.status == "applied" %}
-            {{ pill("Applied", tone="green") }}
-            {%- elif row.status == "matched" %}
-            {{ pill("Matched", tone="blue") }}
-            {%- else %}
-            {{ pill("Unmatched", tone="gray") }}
-            {%- endif %}
+          <td class="px-3 py-2.5 w-full max-w-0 truncate text-secondary" title="{{ row.item_preview }}">{{ row.item_preview }}</td>
+          <td class="px-3 py-2.5 whitespace-nowrap num font-medium text-primary tabular-nums">{{ row.total_cents|money }}</td>
+          <td class="px-3 py-2.5 whitespace-nowrap">
+            {{ pill(row.status_label, tone=row.status_tone, title=row.status_reason or row.status_label) }}
           </td>
         </tr>
         {%- endfor %}
